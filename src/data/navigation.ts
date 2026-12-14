@@ -43,6 +43,9 @@ export const AURORA_NAV_SECTIONS: NavSection[] = [
             children: [
               { id: 'ecom-admin-listing', label: 'Product Listing', path: '/apps/ecommerce/admin/product-listing' },
               { id: 'ecom-admin-products', label: 'Product List', path: '/apps/ecommerce/admin/product-list' },
+              { id: 'ecom-admin-movements', label: 'Stock Movements', path: '/apps/ecommerce/admin/stock-movements', badge: 'New' },
+              { id: 'ecom-admin-warehouses', label: 'Warehouses', path: '/apps/ecommerce/admin/warehouses' },
+              { id: 'ecom-admin-po', label: 'Purchase Orders', path: '/apps/ecommerce/admin/purchase-orders' },
               { id: 'ecom-admin-orders', label: 'Order List', path: '/apps/ecommerce/admin/order-list' },
               { id: 'ecom-admin-order-detail', label: 'Order Details', path: '/apps/ecommerce/admin/order' },
               { id: 'ecom-admin-create-order', label: 'Create Order', path: '/apps/ecommerce/admin/create-order' },

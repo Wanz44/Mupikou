@@ -7,9 +7,27 @@ import {
   INITIAL_PAYROLL,
   INITIAL_EMAILS,
   INITIAL_NOTIFICATIONS,
+  INITIAL_STOCK_MOVEMENTS,
+  INITIAL_PURCHASE_ORDERS,
   type KanbanTask,
+  type OrderRecord,
 } from '../data/seedData';
-import type { ProductItem, CartItem, DealItem, PayrollRecord } from '../utils/platformLogic';
+import {
+  applyStockMovement,
+  deriveStockStatus,
+  getProductThreshold,
+  parseCsvStockUpdates,
+  transferWarehouseStock,
+  type ProductItem,
+  type CartItem,
+  type DealItem,
+  type PayrollRecord,
+  type StockMovement,
+  type StockMovementType,
+  type PurchaseOrder,
+  type PurchaseOrderItem,
+  type WarehouseName,
+} from '../utils/platformLogic';
 import { tx } from '../utils/i18n';
 
 export type NavMenuType = 'combo' | 'sidenav' | 'topnav';
@@ -68,6 +86,14 @@ export interface ProjectRecord {
   tasksDone: number;
 }
 
+interface StockAdjustOptions {
+  type?: StockMovementType;
+  warehouse?: WarehouseName;
+  reason?: string;
+  actor?: string;
+  incrementSold?: number;
+}
+
 interface AuroraContextValue {
   currentPath: string;
   navigate: (path: string) => void;
@@ -80,9 +106,29 @@ interface AuroraContextValue {
   setSearchOpen: (v: boolean) => void;
   products: ProductItem[];
   addProduct: (p: Omit<ProductItem, 'id'>) => void;
-  orders: typeof INITIAL_ORDERS;
-  updateOrderStatus: (id: string, status: typeof INITIAL_ORDERS[number]['status']) => void;
-  addOrder: (order: typeof INITIAL_ORDERS[number]) => void;
+  stockMovements: StockMovement[];
+  purchaseOrders: PurchaseOrder[];
+  adjustProductStock: (productId: string, delta: number, options?: StockAdjustOptions) => void;
+  updateProductThreshold: (productId: string, threshold: number) => void;
+  transferStock: (
+    productId: string,
+    fromWarehouse: WarehouseName,
+    toWarehouse: WarehouseName,
+    quantity: number,
+    reason?: string
+  ) => number;
+  createPurchaseOrder: (po: {
+    supplier: string;
+    expectedDate: string;
+    warehouse: WarehouseName;
+    items: PurchaseOrderItem[];
+  }) => PurchaseOrder;
+  receivePurchaseOrder: (poId: string) => void;
+  importInventoryCsv: (csvText: string, warehouse?: WarehouseName) => { updatedCount: number; notFoundSkus: string[] };
+  restoreOrderStock: (orderId: string, reason?: string) => void;
+  orders: OrderRecord[];
+  updateOrderStatus: (id: string, status: OrderRecord['status']) => void;
+  addOrder: (order: OrderRecord) => void;
   deals: DealItem[];
   moveDealStage: (id: string, stage: DealItem['stage']) => void;
   addDeal: (deal: Omit<DealItem, 'id'>) => void;
@@ -224,6 +270,13 @@ function loadStored<T>(key: string, fallback: T): T {
   }
 }
 
+function formatNowTimestamp(): string {
+  const d = new Date();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `Dec ${String(d.getDate()).padStart(2, '0')}, 2026 · ${hh}:${mm}`;
+}
+
 export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const [currentPath, setCurrentPath] = useState<string>(parseInitialPath);
   const [settings, setSettings] = useState<ThemeSettings>(parseInitialSettings);
@@ -231,7 +284,13 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false);
 
   const [products, setProducts] = useState<ProductItem[]>(() => loadStored('aurora_products', INITIAL_PRODUCTS));
-  const [orders, setOrders] = useState(() => loadStored('aurora_orders', INITIAL_ORDERS));
+  const [stockMovements, setStockMovements] = useState<StockMovement[]>(() =>
+    loadStored('aurora_stock_movements', INITIAL_STOCK_MOVEMENTS)
+  );
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(() =>
+    loadStored('aurora_purchase_orders', INITIAL_PURCHASE_ORDERS)
+  );
+  const [orders, setOrders] = useState<OrderRecord[]>(() => loadStored('aurora_orders', INITIAL_ORDERS));
   const [deals, setDeals] = useState<DealItem[]>(() => loadStored('aurora_deals', INITIAL_DEALS));
   const [kanbanTasks, setKanbanTasks] = useState<KanbanTask[]>(() => loadStored('aurora_kanban', INITIAL_KANBAN_TASKS));
   const [cart, setCart] = useState<CartItem[]>(() =>
@@ -298,6 +357,8 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     try {
       localStorage.setItem('aurora_products', JSON.stringify(products));
+      localStorage.setItem('aurora_stock_movements', JSON.stringify(stockMovements));
+      localStorage.setItem('aurora_purchase_orders', JSON.stringify(purchaseOrders));
       localStorage.setItem('aurora_orders', JSON.stringify(orders));
       localStorage.setItem('aurora_deals', JSON.stringify(deals));
       localStorage.setItem('aurora_kanban', JSON.stringify(kanbanTasks));
@@ -309,7 +370,19 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore storage quota errors
     }
-  }, [products, orders, deals, kanbanTasks, cart, wishlist, invoices, calendarEvents, projects]);
+  }, [
+    products,
+    stockMovements,
+    purchaseOrders,
+    orders,
+    deals,
+    kanbanTasks,
+    cart,
+    wishlist,
+    invoices,
+    calendarEvents,
+    projects,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -338,17 +411,293 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     setSettings(DEFAULT_SETTINGS);
   }, []);
 
+  const pushLowStockAlertIfNeeded = useCallback((updatedProduct: ProductItem, previousStock: number) => {
+    const threshold = getProductThreshold(updatedProduct);
+    if (updatedProduct.stock <= threshold && previousStock > threshold) {
+      setNotifications((prev) => [
+        {
+          id: `N-${Date.now()}`,
+          title:
+            updatedProduct.stock === 0
+              ? `Out of stock: ${updatedProduct.name}`
+              : `Low stock alert: ${updatedProduct.name}`,
+          detail: `${updatedProduct.sku} (${updatedProduct.stock} units remaining, threshold ${threshold})`,
+          time: 'Just now',
+          unread: true,
+          category: 'Inventory',
+        },
+        ...prev,
+      ]);
+    }
+  }, []);
+
+  const adjustProductStock = useCallback(
+    (productId: string, delta: number, options?: StockAdjustOptions) => {
+      if (delta === 0 && !options?.incrementSold) return;
+      const warehouse: WarehouseName = options?.warehouse || 'Kinshasa';
+      const movementType: StockMovementType = options?.type || 'Adjustment';
+      const reason =
+        options?.reason ||
+        (delta > 0
+          ? tr('Manual stock increase', 'Augmentation manuelle du stock', 'Aumento manual de stock', 'Manuelle Bestandserhöhung')
+          : tr('Manual stock adjustment', 'Ajustement manuel du stock', 'Ajuste manual de stock', 'Manuelle Bestandskorrektur'));
+      const actor = options?.actor || 'Captain';
+
+      setProducts((prev) => {
+        const target = prev.find((p) => p.id === productId);
+        if (!target) return prev;
+        const applied = applyStockMovement(target, delta, warehouse);
+        const updatedProduct: ProductItem = {
+          ...applied.product,
+          sold: target.sold + Math.max(0, options?.incrementSold || 0),
+        };
+
+        if (applied.actualDelta !== 0) {
+          setStockMovements((movPrev) => [
+            {
+              id: `MOV-${Date.now().toString().slice(-5)}-${Math.floor(Math.random() * 90 + 10)}`,
+              date: formatNowTimestamp(),
+              productId: target.id,
+              sku: target.sku,
+              productName: target.name,
+              type: movementType,
+              delta: applied.actualDelta,
+              previousStock: applied.previousStock,
+              nextStock: applied.nextStock,
+              warehouse,
+              reason,
+              actor,
+            },
+            ...movPrev,
+          ]);
+          pushLowStockAlertIfNeeded(updatedProduct, applied.previousStock);
+        }
+
+        return prev.map((p) => (p.id === productId ? updatedProduct : p));
+      });
+    },
+    [pushLowStockAlertIfNeeded]
+  );
+
+  const updateProductThreshold = useCallback((productId: string, threshold: number) => {
+    const safeThreshold = Math.max(0, Math.floor(threshold));
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.id === productId
+          ? {
+              ...p,
+              reorderThreshold: safeThreshold,
+              stockStatus: deriveStockStatus(p.stock, safeThreshold),
+            }
+          : p
+      )
+    );
+  }, []);
+
+  const transferStock = useCallback(
+    (
+      productId: string,
+      fromWarehouse: WarehouseName,
+      toWarehouse: WarehouseName,
+      quantity: number,
+      reason?: string
+    ): number => {
+      let moved = 0;
+      setProducts((prev) => {
+        const target = prev.find((p) => p.id === productId);
+        if (!target) return prev;
+        const result = transferWarehouseStock(target, fromWarehouse, toWarehouse, quantity);
+        moved = result.transferredQty;
+        if (moved > 0) {
+          setStockMovements((movPrev) => [
+            {
+              id: `MOV-${Date.now().toString().slice(-5)}`,
+              date: formatNowTimestamp(),
+              productId: target.id,
+              sku: target.sku,
+              productName: target.name,
+              type: 'Transfer',
+              delta: moved,
+              previousStock: target.stock,
+              nextStock: result.product.stock,
+              warehouse: `${fromWarehouse} -> ${toWarehouse}`,
+              reason:
+                reason ||
+                tr(
+                  `Inter-warehouse transfer (${moved} units)`,
+                  `Transfert inter-entrepôts (${moved} unités)`,
+                  `Transferencia entre almacenes (${moved} uds.)`,
+                  `Lagerumlagerung (${moved} Stk.)`
+                ),
+              actor: 'Captain',
+            },
+            ...movPrev,
+          ]);
+        }
+        return prev.map((p) => (p.id === productId ? result.product : p));
+      });
+      return moved;
+    },
+    []
+  );
+
+  const createPurchaseOrder = useCallback(
+    (poInput: {
+      supplier: string;
+      expectedDate: string;
+      warehouse: WarehouseName;
+      items: PurchaseOrderItem[];
+    }): PurchaseOrder => {
+      const totalCost = poInput.items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
+      const po: PurchaseOrder = {
+        id: `PO-2026-${Math.floor(100 + Math.random() * 899)}`,
+        supplier: poInput.supplier,
+        createdDate: 'Dec 13, 2026',
+        expectedDate: poInput.expectedDate,
+        warehouse: poInput.warehouse,
+        status: 'Ordered',
+        items: poInput.items,
+        totalCost: Number(totalCost.toFixed(2)),
+      };
+      setPurchaseOrders((prev) => [po, ...prev]);
+      return po;
+    },
+    []
+  );
+
+  const receivePurchaseOrder = useCallback(
+    (poId: string) => {
+      const targetPo = purchaseOrders.find((po) => po.id === poId);
+      if (!targetPo || targetPo.status === 'Received') return;
+
+      setPurchaseOrders((prev) => prev.map((po) => (po.id === poId ? { ...po, status: 'Received' } : po)));
+      for (const line of targetPo.items) {
+        adjustProductStock(line.productId, line.quantity, {
+          type: 'Inbound',
+          warehouse: targetPo.warehouse,
+          reason: `${targetPo.id} ${tr('received', 'réceptionné', 'recibido', 'erhalten')} (${targetPo.supplier})`,
+          actor: 'Wanz Ops',
+        });
+      }
+    },
+    [purchaseOrders, adjustProductStock, tr]
+  );
+
+  const importInventoryCsv = useCallback(
+    (csvText: string, warehouse: WarehouseName = 'Kinshasa'): { updatedCount: number; notFoundSkus: string[] } => {
+      const parsed = parseCsvStockUpdates(csvText);
+      const notFoundSkus: string[] = [];
+      let updatedCount = 0;
+
+      for (const row of parsed) {
+        const prod = products.find((p) => p.sku.toLowerCase() === row.sku.toLowerCase());
+        if (!prod) {
+          notFoundSkus.push(row.sku);
+          continue;
+        }
+        const delta = row.stock - prod.stock;
+        if (delta !== 0) {
+          adjustProductStock(prod.id, delta, {
+            type: 'Adjustment',
+            warehouse,
+            reason: `${tr('CSV stock sync', 'Synchro stock CSV', 'Sincronización CSV', 'CSV-Bestandsabgleich')} (${row.sku} -> ${row.stock})`,
+            actor: tr('CSV Import', 'Import CSV', 'Importación CSV', 'CSV-Import'),
+          });
+          updatedCount += 1;
+        }
+      }
+
+      return { updatedCount, notFoundSkus };
+    },
+    [products, adjustProductStock, tr]
+  );
+
   const addProduct = useCallback((p: Omit<ProductItem, 'id'>) => {
-    setProducts((prev) => [{ ...p, id: String(Date.now()) }, ...prev]);
+    const id = String(Date.now());
+    const threshold = p.reorderThreshold ?? 10;
+    const costPrice = p.costPrice ?? Number((p.price * 0.6).toFixed(2));
+    const warehouseStock = p.warehouseStock ?? { Kinshasa: p.stock, Lubumbashi: 0, Rotterdam: 0 };
+    const newProd: ProductItem = {
+      ...p,
+      id,
+      reorderThreshold: threshold,
+      costPrice,
+      warehouseStock,
+      stockStatus: deriveStockStatus(p.stock, threshold),
+    };
+    setProducts((prev) => [newProd, ...prev]);
+    if (p.stock > 0) {
+      setStockMovements((prev) => [
+        {
+          id: `MOV-${Date.now().toString().slice(-5)}`,
+          date: formatNowTimestamp(),
+          productId: id,
+          sku: p.sku,
+          productName: p.name,
+          type: 'Inbound',
+          delta: p.stock,
+          previousStock: 0,
+          nextStock: p.stock,
+          warehouse: 'Kinshasa',
+          reason: 'Initial catalog product creation',
+          actor: 'Captain',
+        },
+        ...prev,
+      ]);
+    }
   }, []);
 
-  const updateOrderStatus = useCallback((id: string, status: typeof INITIAL_ORDERS[number]['status']) => {
-    setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
-  }, []);
+  const restoreOrderStock = useCallback(
+    (orderId: string, reason?: string) => {
+      const targetOrder = orders.find((o) => o.id === orderId);
+      if (!targetOrder?.lineItems?.length) return;
+      for (const line of targetOrder.lineItems) {
+        adjustProductStock(line.productId, line.quantity, {
+          type: 'Return',
+          warehouse: 'Kinshasa',
+          reason: reason || `Stock restored from ${orderId}`,
+          actor: 'System',
+        });
+      }
+    },
+    [orders, adjustProductStock]
+  );
 
-  const addOrder = useCallback((order: typeof INITIAL_ORDERS[number]) => {
-    setOrders((prev) => [order, ...prev]);
-  }, []);
+  const updateOrderStatus = useCallback(
+    (id: string, status: OrderRecord['status']) => {
+      const existing = orders.find((o) => o.id === id);
+      setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
+      if (existing && existing.status !== 'Cancelled' && status === 'Cancelled' && existing.lineItems?.length) {
+        for (const line of existing.lineItems) {
+          adjustProductStock(line.productId, line.quantity, {
+            type: 'Return',
+            warehouse: 'Kinshasa',
+            reason: `Order ${id} cancelled`,
+            actor: 'System',
+          });
+        }
+      }
+    },
+    [orders, adjustProductStock]
+  );
+
+  const addOrder = useCallback(
+    (order: OrderRecord) => {
+      setOrders((prev) => [order, ...prev]);
+      if (order.lineItems?.length) {
+        for (const line of order.lineItems) {
+          adjustProductStock(line.productId, -Math.abs(line.quantity), {
+            type: 'Order',
+            warehouse: 'Kinshasa',
+            reason: `${tr('Order', 'Commande', 'Pedido', 'Bestellung')} ${order.id} (${order.customer})`,
+            actor: tr('System', 'Système', 'Sistema', 'System'),
+            incrementSold: line.quantity,
+          });
+        }
+      }
+    },
+    [adjustProductStock, tr]
+  );
 
   const moveDealStage = useCallback((id: string, stage: DealItem['stage']) => {
     const probMap: Record<DealItem['stage'], number> = {
@@ -474,6 +823,15 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         setSearchOpen,
         products,
         addProduct,
+        stockMovements,
+        purchaseOrders,
+        adjustProductStock,
+        updateProductThreshold,
+        transferStock,
+        createPurchaseOrder,
+        receivePurchaseOrder,
+        importInventoryCsv,
+        restoreOrderStock,
         orders,
         updateOrderStatus,
         addOrder,

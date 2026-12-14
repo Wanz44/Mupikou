@@ -15,6 +15,7 @@ export function EcommerceStoreApp({ subRoute, paramId }: { subRoute: string; par
     wishlist,
     toggleWishlist,
     orders,
+    addOrder,
     navigate,
     showToast,
     settings,
@@ -274,6 +275,24 @@ export function EcommerceStoreApp({ subRoute, paramId }: { subRoute: string; par
                 navigate('/apps/ecommerce/customer/payment');
               } else {
                 const newId = `#AUR-${Math.floor(4900 + Math.random() * 90)}`;
+                if (cart.length > 0) {
+                  addOrder({
+                    id: newId,
+                    customer: 'Captain',
+                    email: 'captain@mupikou.io',
+                    date: tr('Dec 13, 2026', '13 déc. 2026', '13 dic. 2026', '13. Dez. 2026'),
+                    items: cartSummary.itemCount,
+                    total: cartSummary.total,
+                    payment: 'Paid',
+                    status: 'Processing',
+                    lineItems: cart.map((c) => ({
+                      productId: c.productId,
+                      name: c.name,
+                      quantity: c.quantity,
+                      unitPrice: c.price,
+                    })),
+                  });
+                }
                 setCheckoutDoneOrder(newId);
                 clearCart();
                 navigate('/apps/ecommerce/customer/order-confirmation');

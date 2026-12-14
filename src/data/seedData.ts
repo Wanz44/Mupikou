@@ -1,4 +1,10 @@
-import type { ProductItem, DealItem, PayrollRecord } from '../utils/platformLogic';
+import type {
+  ProductItem,
+  DealItem,
+  PayrollRecord,
+  StockMovement,
+  PurchaseOrder,
+} from '../utils/platformLogic';
 
 export const ASSETS = {
   softCouch: '/src/assets/images/product_soft_couch_1797192802375.jpg',
@@ -9,6 +15,25 @@ export const ASSETS = {
   avatarCaptain: '/src/assets/images/avatar_captain_1797192805184.jpg',
 };
 
+export interface OrderLineItem {
+  productId: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface OrderRecord {
+  id: string;
+  customer: string;
+  email: string;
+  date: string;
+  items: number;
+  total: number;
+  payment: string;
+  status: 'Pending' | 'Processing' | 'Shipped' | 'Delivered' | 'Cancelled';
+  lineItems?: OrderLineItem[];
+}
+
 export const INITIAL_PRODUCTS: ProductItem[] = [
   {
     id: '1',
@@ -16,10 +41,13 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-SC-01',
     category: 'Sofa',
     price: 981,
+    costPrice: 540,
     margin: 981,
     sold: 29536,
     stock: 48,
+    reorderThreshold: 12,
     stockStatus: 'In Stock',
+    warehouseStock: { Kinshasa: 22, Lubumbashi: 10, Rotterdam: 16 },
     image: ASSETS.softCouch,
     vendors: [
       { name: 'Liam Vance', initials: 'LV', color: 'bg-sky-500' },
@@ -35,10 +63,13 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-PS-02',
     category: 'Sofa',
     price: 199,
+    costPrice: 112,
     margin: 199,
     sold: 27700,
     stock: 34,
+    reorderThreshold: 10,
     stockStatus: 'In Stock',
+    warehouseStock: { Kinshasa: 14, Lubumbashi: 8, Rotterdam: 12 },
     image: ASSETS.emeraldSofa,
     vendors: [
       { name: 'Clara Oswald', initials: 'CO', color: 'bg-indigo-500' },
@@ -55,10 +86,13 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-RR-03',
     category: 'Chair',
     price: 609,
+    costPrice: 345,
     margin: 609,
     sold: 21778,
     stock: 7,
+    reorderThreshold: 10,
     stockStatus: 'Low Stock',
+    warehouseStock: { Kinshasa: 3, Lubumbashi: 2, Rotterdam: 2 },
     image: ASSETS.yellowChair,
     vendors: [
       { name: 'Elena Brooks', initials: 'EB', color: 'bg-emerald-500' },
@@ -77,10 +111,13 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-EL-04',
     category: 'Chair',
     price: 923,
+    costPrice: 510,
     margin: 923,
     sold: 20272,
     stock: 62,
+    reorderThreshold: 15,
     stockStatus: 'In Stock',
+    warehouseStock: { Kinshasa: 26, Lubumbashi: 14, Rotterdam: 22 },
     image: ASSETS.cottonChair,
     vendors: [
       { name: 'Liam Vance', initials: 'LV', color: 'bg-sky-500' },
@@ -97,10 +134,13 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-UM-05',
     category: 'Chair',
     price: 119,
+    costPrice: 68,
     margin: 119,
     sold: 17374,
     stock: 29,
+    reorderThreshold: 10,
     stockStatus: 'In Stock',
+    warehouseStock: { Kinshasa: 12, Lubumbashi: 7, Rotterdam: 10 },
     image: ASSETS.metalSofa,
     vendors: [
       { name: 'Samira Khan', initials: 'SK', color: 'bg-teal-500' },
@@ -115,10 +155,13 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-IS-06',
     category: 'Sofa',
     price: 595,
+    costPrice: 330,
     margin: 595,
     sold: 14374,
     stock: 4,
+    reorderThreshold: 8,
     stockStatus: 'Low Stock',
+    warehouseStock: { Kinshasa: 1, Lubumbashi: 1, Rotterdam: 2 },
     image: ASSETS.softCouch,
     vendors: [
       { name: 'Elena Brooks', initials: 'EB', color: 'bg-emerald-500' },
@@ -134,10 +177,13 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-AS-07',
     category: 'Sofa',
     price: 427,
+    costPrice: 245,
     margin: 427,
     sold: 12910,
     stock: 19,
+    reorderThreshold: 8,
     stockStatus: 'In Stock',
+    warehouseStock: { Kinshasa: 8, Lubumbashi: 5, Rotterdam: 6 },
     image: ASSETS.softCouch,
     vendors: [
       { name: 'Liam Vance', initials: 'LV', color: 'bg-sky-500' },
@@ -152,10 +198,13 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-HC-08',
     category: 'Chair',
     price: 472,
+    costPrice: 268,
     margin: 472,
     sold: 11420,
     stock: 22,
+    reorderThreshold: 8,
     stockStatus: 'In Stock',
+    warehouseStock: { Kinshasa: 9, Lubumbashi: 6, Rotterdam: 7 },
     image: ASSETS.cottonChair,
     vendors: [
       { name: 'Maya Lin', initials: 'ML', color: 'bg-emerald-500' },
@@ -170,10 +219,13 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-PM-09',
     category: 'Chair',
     price: 282,
+    costPrice: 160,
     margin: 282,
     sold: 9840,
     stock: 14,
+    reorderThreshold: 6,
     stockStatus: 'In Stock',
+    warehouseStock: { Kinshasa: 6, Lubumbashi: 3, Rotterdam: 5 },
     image: ASSETS.metalSofa,
     vendors: [
       { name: 'Clara Oswald', initials: 'CO', color: 'bg-indigo-500' },
@@ -188,10 +240,13 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-NV-10',
     category: 'Sofa',
     price: 745,
+    costPrice: 415,
     margin: 745,
     sold: 8920,
     stock: 6,
+    reorderThreshold: 10,
     stockStatus: 'Low Stock',
+    warehouseStock: { Kinshasa: 2, Lubumbashi: 1, Rotterdam: 3 },
     image: ASSETS.emeraldSofa,
     vendors: [
       { name: 'Nadia Patel', initials: 'NP', color: 'bg-violet-500' },
@@ -206,10 +261,13 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-SS-11',
     category: 'Chair',
     price: 530,
+    costPrice: 295,
     margin: 530,
     sold: 7610,
     stock: 31,
+    reorderThreshold: 10,
     stockStatus: 'In Stock',
+    warehouseStock: { Kinshasa: 14, Lubumbashi: 8, Rotterdam: 9 },
     image: ASSETS.yellowChair,
     vendors: [
       { name: 'Ethan Cole', initials: 'EC', color: 'bg-rose-500' },
@@ -224,14 +282,130 @@ export const INITIAL_PRODUCTS: ProductItem[] = [
     sku: 'AUR-SM-12',
     category: 'Bed',
     price: 340,
+    costPrice: 185,
     margin: 340,
     sold: 6250,
     stock: 0,
+    reorderThreshold: 8,
     stockStatus: 'Out of Stock',
+    warehouseStock: { Kinshasa: 0, Lubumbashi: 0, Rotterdam: 0 },
     image: ASSETS.cottonChair,
     vendors: [{ name: 'Marcus Shaw', initials: 'MS', color: 'bg-blue-500' }],
     rating: 4.3,
     description: 'Versatile modular ottoman and footrest upholstered in breathable charcoal cotton.',
+  },
+];
+
+export const INITIAL_STOCK_MOVEMENTS: StockMovement[] = [
+  {
+    id: 'MOV-1001',
+    date: 'Dec 13, 2026 · 09:40',
+    productId: '1',
+    sku: 'AUR-SC-01',
+    productName: 'Shanty Cotton Seat',
+    type: 'Order',
+    delta: -2,
+    previousStock: 50,
+    nextStock: 48,
+    warehouse: 'Kinshasa',
+    reason: 'Order #AUR-4821 fulfilled',
+    actor: 'Captain',
+  },
+  {
+    id: 'MOV-1002',
+    date: 'Dec 13, 2026 · 08:15',
+    productId: '3',
+    sku: 'AUR-RR-03',
+    productName: 'Rustic Rubber Chair',
+    type: 'Order',
+    delta: -3,
+    previousStock: 10,
+    nextStock: 7,
+    warehouse: 'Rotterdam',
+    reason: 'Order #AUR-4818 reserved',
+    actor: 'System',
+  },
+  {
+    id: 'MOV-1003',
+    date: 'Dec 12, 2026 · 16:20',
+    productId: '4',
+    sku: 'AUR-EL-04',
+    productName: 'Ergonomic Lounge Bean',
+    type: 'Inbound',
+    delta: 20,
+    previousStock: 42,
+    nextStock: 62,
+    warehouse: 'Kinshasa',
+    reason: 'PO-2026-014 received from Atelier Nord',
+    actor: 'Wanz Ops',
+  },
+  {
+    id: 'MOV-1004',
+    date: 'Dec 12, 2026 · 11:05',
+    productId: '10',
+    sku: 'AUR-NV-10',
+    productName: 'Nordic Velvet Loveseat',
+    type: 'Transfer',
+    delta: 2,
+    previousStock: 6,
+    nextStock: 6,
+    warehouse: 'Rotterdam -> Kinshasa',
+    reason: 'Regional hub rebalancing',
+    actor: 'Marcus Shaw',
+  },
+  {
+    id: 'MOV-1005',
+    date: 'Dec 11, 2026 · 14:50',
+    productId: '12',
+    sku: 'AUR-SM-12',
+    productName: 'Slate Modular Ottoman',
+    type: 'Adjustment',
+    delta: -2,
+    previousStock: 2,
+    nextStock: 0,
+    warehouse: 'Lubumbashi',
+    reason: 'Showroom sample allocation & QC audit',
+    actor: 'Elena Brooks',
+  },
+];
+
+export const INITIAL_PURCHASE_ORDERS: PurchaseOrder[] = [
+  {
+    id: 'PO-2026-019',
+    supplier: 'Wanz Timber & Upholstery Congo',
+    createdDate: 'Dec 12, 2026',
+    expectedDate: 'Dec 18, 2026',
+    warehouse: 'Kinshasa',
+    status: 'Ordered',
+    items: [
+      { productId: '12', sku: 'AUR-SM-12', productName: 'Slate Modular Ottoman', quantity: 24, unitCost: 185 },
+      { productId: '3', sku: 'AUR-RR-03', productName: 'Rustic Rubber Chair', quantity: 20, unitCost: 345 },
+    ],
+    totalCost: 24 * 185 + 20 * 345,
+  },
+  {
+    id: 'PO-2026-018',
+    supplier: 'Nordic Textile Mill BV',
+    createdDate: 'Dec 10, 2026',
+    expectedDate: 'Dec 16, 2026',
+    warehouse: 'Rotterdam',
+    status: 'Ordered',
+    items: [
+      { productId: '6', sku: 'AUR-IS-06', productName: 'Intelligent Soft Sofa', quantity: 16, unitCost: 330 },
+    ],
+    totalCost: 16 * 330,
+  },
+  {
+    id: 'PO-2026-014',
+    supplier: 'Atelier Nord Industries',
+    createdDate: 'Dec 04, 2026',
+    expectedDate: 'Dec 12, 2026',
+    warehouse: 'Kinshasa',
+    status: 'Received',
+    items: [
+      { productId: '4', sku: 'AUR-EL-04', productName: 'Ergonomic Lounge Bean', quantity: 20, unitCost: 510 },
+    ],
+    totalCost: 20 * 510,
   },
 ];
 
@@ -245,13 +419,83 @@ export const TODAY_ORDERS = [
   { id: 'ORD-9047', name: 'Practical Soft Couch', price: 199, image: ASSETS.emeraldSofa, status: 'Delivered', tone: 'emerald' as const },
 ];
 
-export const INITIAL_ORDERS = [
-  { id: '#AUR-4821', customer: 'Sophia Laurent', email: 'sophia@atelier-laurent.fr', date: 'Dec 13, 2026', items: 2, total: 1180, payment: 'Paid', status: 'Processing' as const },
-  { id: '#AUR-4820', customer: 'Daniel Carter', email: 'd.carter@northstar.io', date: 'Dec 13, 2026', items: 1, total: 472, payment: 'Paid', status: 'Shipped' as const },
-  { id: '#AUR-4819', customer: 'Hana Takahashi', email: 'hana@koto-studio.jp', date: 'Dec 12, 2026', items: 3, total: 1845, payment: 'Paid', status: 'Delivered' as const },
-  { id: '#AUR-4818', customer: 'Mateo Silva', email: 'mateo@silvadesign.es', date: 'Dec 12, 2026', items: 1, total: 609, payment: 'Pending', status: 'Pending' as const },
-  { id: '#AUR-4817', customer: 'Olivia Bennett', email: 'olivia@bennetthome.co.uk', date: 'Dec 11, 2026', items: 2, total: 794, payment: 'Paid', status: 'Delivered' as const },
-  { id: '#AUR-4816', customer: 'Lukas Weber', email: 'lukas@weber-arch.de', date: 'Dec 10, 2026', items: 1, total: 981, payment: 'Refunded', status: 'Cancelled' as const },
+export const INITIAL_ORDERS: OrderRecord[] = [
+  {
+    id: '#AUR-4821',
+    customer: 'Sophia Laurent',
+    email: 'sophia@atelier-laurent.fr',
+    date: 'Dec 13, 2026',
+    items: 2,
+    total: 1180,
+    payment: 'Paid',
+    status: 'Processing',
+    lineItems: [
+      { productId: '1', name: 'Shanty Cotton Seat', quantity: 1, unitPrice: 981 },
+      { productId: '2', name: 'Practical Soft Couch', quantity: 1, unitPrice: 199 },
+    ],
+  },
+  {
+    id: '#AUR-4820',
+    customer: 'Daniel Carter',
+    email: 'd.carter@northstar.io',
+    date: 'Dec 13, 2026',
+    items: 1,
+    total: 472,
+    payment: 'Paid',
+    status: 'Shipped',
+    lineItems: [
+      { productId: '8', name: 'Handmade Cotton Chair', quantity: 1, unitPrice: 472 },
+    ],
+  },
+  {
+    id: '#AUR-4819',
+    customer: 'Hana Takahashi',
+    email: 'hana@koto-studio.jp',
+    date: 'Dec 12, 2026',
+    items: 3,
+    total: 1845,
+    payment: 'Paid',
+    status: 'Delivered',
+    lineItems: [
+      { productId: '6', name: 'Intelligent Soft Sofa', quantity: 3, unitPrice: 595 },
+    ],
+  },
+  {
+    id: '#AUR-4818',
+    customer: 'Mateo Silva',
+    email: 'mateo@silvadesign.es',
+    date: 'Dec 12, 2026',
+    items: 1,
+    total: 609,
+    payment: 'Pending',
+    status: 'Pending',
+    lineItems: [
+      { productId: '3', name: 'Rustic Rubber Chair', quantity: 1, unitPrice: 609 },
+    ],
+  },
+  {
+    id: '#AUR-4817',
+    customer: 'Olivia Bennett',
+    email: 'olivia@bennetthome.co.uk',
+    date: 'Dec 11, 2026',
+    items: 2,
+    total: 794,
+    payment: 'Paid',
+    status: 'Delivered',
+  },
+  {
+    id: '#AUR-4816',
+    customer: 'Lukas Weber',
+    email: 'lukas@weber-arch.de',
+    date: 'Dec 10, 2026',
+    items: 1,
+    total: 981,
+    payment: 'Refunded',
+    status: 'Cancelled',
+    lineItems: [
+      { productId: '1', name: 'Shanty Cotton Seat', quantity: 1, unitPrice: 981 },
+    ],
+  },
 ];
 
 export const INITIAL_DEALS: DealItem[] = [

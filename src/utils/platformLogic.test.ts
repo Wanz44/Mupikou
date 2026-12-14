@@ -7,6 +7,13 @@ import {
   computePipelineSummary,
   calculatePayrollEntry,
   formatDurationSeconds,
+  deriveStockStatus,
+  applyStockMovement,
+  transferWarehouseStock,
+  computeInventoryValuation,
+  computeRecommendedReorderQty,
+  productsToCsv,
+  parseCsvStockUpdates,
   type ProductItem,
 } from './platformLogic';
 
@@ -21,6 +28,9 @@ const sampleProducts: ProductItem[] = [
     sold: 29536,
     stock: 42,
     stockStatus: 'In Stock',
+    reorderThreshold: 12,
+    costPrice: 540,
+    warehouseStock: { Kinshasa: 18, Lubumbashi: 10, Rotterdam: 14 },
     image: '',
     vendors: [],
     rating: 4.9,
@@ -36,6 +46,9 @@ const sampleProducts: ProductItem[] = [
     sold: 27700,
     stock: 18,
     stockStatus: 'In Stock',
+    reorderThreshold: 8,
+    costPrice: 110,
+    warehouseStock: { Kinshasa: 6, Lubumbashi: 6, Rotterdam: 6 },
     image: '',
     vendors: [],
     rating: 4.7,
@@ -51,6 +64,9 @@ const sampleProducts: ProductItem[] = [
     sold: 21778,
     stock: 5,
     stockStatus: 'Low Stock',
+    reorderThreshold: 10,
+    costPrice: 350,
+    warehouseStock: { Kinshasa: 2, Lubumbashi: 1, Rotterdam: 2 },
     image: '',
     vendors: [],
     rating: 4.6,
@@ -161,4 +177,56 @@ test('calculatePayrollEntry computes gross, tax, and net pay', () => {
 test('formatDurationSeconds renders HH:MM:SS reliably', () => {
   assert.equal(formatDurationSeconds(0), '00:00:00');
   assert.equal(formatDurationSeconds(3665), '01:01:05');
+});
+
+test('deriveStockStatus respects custom reorder threshold boundaries', () => {
+  assert.equal(deriveStockStatus(0, 10), 'Out of Stock');
+  assert.equal(deriveStockStatus(10, 10), 'Low Stock');
+  assert.equal(deriveStockStatus(11, 10), 'In Stock');
+  assert.equal(deriveStockStatus(4, 3), 'In Stock');
+});
+
+test('applyStockMovement updates total, warehouse split, and status without going negative', () => {
+  const res = applyStockMovement(sampleProducts[2], -3, 'Kinshasa');
+  assert.equal(res.previousStock, 5);
+  assert.equal(res.nextStock, 2);
+  assert.equal(res.actualDelta, -3);
+  assert.equal(res.product.stockStatus, 'Low Stock');
+  assert.equal(res.product.warehouseStock?.Kinshasa, 0);
+
+  const clamped = applyStockMovement(res.product, -99, 'Lubumbashi');
+  assert.equal(clamped.nextStock, 0);
+  assert.equal(clamped.actualDelta, -2);
+  assert.equal(clamped.product.stockStatus, 'Out of Stock');
+});
+
+test('transferWarehouseStock moves stock between hubs while keeping global stock constant', () => {
+  const { product, transferredQty } = transferWarehouseStock(sampleProducts[0], 'Rotterdam', 'Kinshasa', 6);
+  assert.equal(transferredQty, 6);
+  assert.equal(product.stock, 42);
+  assert.equal(product.warehouseStock?.Rotterdam, 8);
+  assert.equal(product.warehouseStock?.Kinshasa, 24);
+});
+
+test('computeInventoryValuation and computeRecommendedReorderQty aggregate correctly', () => {
+  const val = computeInventoryValuation(sampleProducts);
+  assert.equal(val.totalUnits, 65);
+  assert.equal(val.totalCostValue, 42 * 540 + 18 * 110 + 5 * 350);
+  assert.equal(val.totalRetailValue, 42 * 981 + 18 * 199 + 5 * 609);
+  assert.equal(val.potentialMargin, val.totalRetailValue - val.totalCostValue);
+  assert.equal(val.alertCount, 1);
+
+  assert.equal(computeRecommendedReorderQty(sampleProducts[0]), 0);
+  assert.equal(computeRecommendedReorderQty(sampleProducts[2]), 25);
+});
+
+test('productsToCsv and parseCsvStockUpdates roundtrip safely', () => {
+  const csv = productsToCsv(sampleProducts);
+  assert.ok(csv.includes('AUR-101,Shanty Cotton Seat,Chair,981,540,42,12,In Stock,18,10,14'));
+
+  const parsed = parseCsvStockUpdates('SKU,Stock\nAUR-101, 55\nAUR-103;18\nbad-line\nAUR-102,-5');
+  assert.deepEqual(parsed, [
+    { sku: 'AUR-101', stock: 55 },
+    { sku: 'AUR-103', stock: 18 },
+  ]);
 });

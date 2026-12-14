@@ -1,22 +1,69 @@
-import React, { useState } from 'react';
-import { Plus, Search, CheckCircle2, Printer } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Plus,
+  Search,
+  CheckCircle2,
+  Printer,
+  Download,
+  Upload,
+  AlertTriangle,
+  PackagePlus,
+} from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
 import { ASSETS } from '../../data/seedData';
-import { formatCurrency } from '../../utils/platformLogic';
+import {
+  WAREHOUSE_NAMES,
+  formatCurrency,
+  getProductCostPrice,
+  getProductThreshold,
+  getWarehouseBreakdown,
+  productsToCsv,
+  type WarehouseName,
+} from '../../utils/platformLogic';
 import { translateToken } from '../../utils/i18n';
+import {
+  PurchaseOrdersView,
+  StockMovementsView,
+  StockValuationStrip,
+  WarehousesTransferView,
+} from './StockManagementViews';
 
 export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
-  const { products, addProduct, orders, updateOrderStatus, addOrder, invoices, navigate, showToast, settings, tr } = useAurora();
+  const {
+    products,
+    addProduct,
+    adjustProductStock,
+    updateProductThreshold,
+    importInventoryCsv,
+    restoreOrderStock,
+    orders,
+    updateOrderStatus,
+    addOrder,
+    invoices,
+    navigate,
+    showToast,
+    settings,
+    tr,
+  } = useAurora();
   const lang = settings.language;
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
+  const [alertsOnly, setAlertsOnly] = useState(false);
+
+  // CSV Import panel state
+  const [csvDrawerOpen, setCsvDrawerOpen] = useState(false);
+  const [csvText, setCsvText] = useState('SKU,Stock\nAUR-SM-12,18\nAUR-RR-03,24');
+  const [csvWarehouse, setCsvWarehouse] = useState<WarehouseName>('Kinshasa');
 
   // New Product form
   const [prodName, setProdName] = useState('');
   const [prodSku, setProdSku] = useState('MPK-NEW-99');
   const [prodCategory, setProdCategory] = useState('Sofa');
   const [prodPrice, setProdPrice] = useState('450');
+  const [prodCostPrice, setProdCostPrice] = useState('260');
   const [prodStock, setProdStock] = useState('25');
+  const [prodThreshold, setProdThreshold] = useState('10');
+  const [prodWarehouse, setProdWarehouse] = useState<WarehouseName>('Kinshasa');
 
   // Create order form
   const [custName, setCustName] = useState('');
@@ -30,33 +77,120 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
     { id: 'RF-203', customer: 'Claire Dubois', orderId: '#AUR-4799', reason: 'Color mismatch', amount: 427, status: 'Approved' },
   ]);
 
+  const alertCount = useMemo(
+    () => products.filter((p) => p.stock <= getProductThreshold(p)).length,
+    [products]
+  );
+
   const filteredProducts = products.filter((p) => {
-    const mQ = !search || p.name.toLowerCase().includes(search.toLowerCase()) || p.sku.toLowerCase().includes(search.toLowerCase());
+    const mQ =
+      !search ||
+      p.name.toLowerCase().includes(search.toLowerCase()) ||
+      p.sku.toLowerCase().includes(search.toLowerCase());
     const mC = categoryFilter === 'All' || p.category === categoryFilter;
-    return mQ && mC;
+    const mAlert = !alertsOnly || p.stock <= getProductThreshold(p);
+    return mQ && mC && mAlert;
   });
+
+  const handleExportCsv = () => {
+    const csv = productsToCsv(products);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'mupikou-inventory.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast(
+      tr(
+        'Inventory exported to CSV',
+        'Inventaire exporté en CSV',
+        'Inventario exportado a CSV',
+        'Bestand als CSV exportiert'
+      )
+    );
+  };
+
+  const handleApplyCsvImport = (e: React.FormEvent) => {
+    e.preventDefault();
+    const { updatedCount, notFoundSkus } = importInventoryCsv(csvText, csvWarehouse);
+    if (updatedCount > 0) {
+      showToast(
+        tr(
+          `${updatedCount} SKU(s) updated from CSV`,
+          `${updatedCount} référence(s) mise(s) à jour via CSV`,
+          `${updatedCount} SKU(s) actualizados desde CSV`,
+          `${updatedCount} SKU(s) per CSV aktualisiert`
+        )
+      );
+      setCsvDrawerOpen(false);
+    } else if (notFoundSkus.length > 0) {
+      showToast(
+        tr(
+          `Unknown SKU(s): ${notFoundSkus.join(', ')}`,
+          `SKU inconnu(s) : ${notFoundSkus.join(', ')}`,
+          `SKU(s) no encontrado(s): ${notFoundSkus.join(', ')}`,
+          `Unbekannte SKU(s): ${notFoundSkus.join(', ')}`
+        )
+      );
+    } else {
+      showToast(
+        tr(
+          'No stock changes detected in CSV',
+          'Aucune modification de stock détectée dans le CSV',
+          'Sin cambios de stock en el CSV',
+          'Keine Bestandsänderungen in der CSV erkannt'
+        )
+      );
+    }
+  };
 
   const handleCreateProduct = (e: React.FormEvent) => {
     e.preventDefault();
     if (!prodName.trim()) return;
     const priceNum = Number(prodPrice) || 299;
-    const stockNum = Number(prodStock) || 15;
+    const costNum = Number(prodCostPrice) || Math.round(priceNum * 0.6);
+    const stockNum = Math.max(0, Number(prodStock) || 0);
+    const thresholdNum = Math.max(0, Number(prodThreshold) || 10);
+    const warehouseStock = {
+      Kinshasa: prodWarehouse === 'Kinshasa' ? stockNum : 0,
+      Lubumbashi: prodWarehouse === 'Lubumbashi' ? stockNum : 0,
+      Rotterdam: prodWarehouse === 'Rotterdam' ? stockNum : 0,
+    };
+
     addProduct({
       name: prodName.trim(),
       sku: prodSku.trim(),
       category: prodCategory,
       price: priceNum,
+      costPrice: costNum,
       margin: priceNum,
       sold: 0,
       stock: stockNum,
-      stockStatus: stockNum > 10 ? 'In Stock' : stockNum > 0 ? 'Low Stock' : 'Out of Stock',
+      reorderThreshold: thresholdNum,
+      stockStatus: stockNum <= 0 ? 'Out of Stock' : stockNum <= thresholdNum ? 'Low Stock' : 'In Stock',
+      warehouseStock,
       image: ASSETS.softCouch,
       vendors: [{ name: 'Captain', initials: 'CP', color: 'bg-blue-500' }],
       rating: 5.0,
-      description: tr('Newly listed commercial catalog item.', 'Article nouvellement publié au catalogue.', 'Artículo recién publicado en catálogo.', 'Neu veröffentlichter Katalogartikel.'),
+      description: tr(
+        'Newly listed commercial catalog item.',
+        'Article nouvellement publié au catalogue.',
+        'Artículo recién publicado en catálogo.',
+        'Neu veröffentlichter Katalogartikel.'
+      ),
     });
     setProdName('');
-    showToast(tr('Product published to catalog', 'Produit publié au catalogue', 'Producto publicado en el catálogo', 'Produkt im Katalog veröffentlicht'));
+    showToast(
+      tr(
+        'Product published to catalog',
+        'Produit publié au catalogue',
+        'Producto publicado en el catálogo',
+        'Produkt im Katalog veröffentlicht'
+      )
+    );
     navigate('/apps/ecommerce/admin/product-list');
   };
 
@@ -64,19 +198,37 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
     e.preventDefault();
     if (!custName.trim() || !custEmail.trim()) return;
     const prod = products.find((p) => p.id === selectedProdId) || products[0];
+    if (!prod) return;
+    const safeQty = Math.max(1, Math.min(qty, Math.max(1, prod.stock || qty)));
+
     addOrder({
       id: `#AUR-${Math.floor(4822 + Math.random() * 100)}`,
       customer: custName.trim(),
       email: custEmail.trim(),
       date: tr('Dec 13, 2026', '13 déc. 2026', '13 dic. 2026', '13. Dez. 2026'),
-      items: qty,
-      total: prod.price * qty,
+      items: safeQty,
+      total: prod.price * safeQty,
       payment: 'Paid',
       status: 'Processing',
+      lineItems: [
+        {
+          productId: prod.id,
+          name: prod.name,
+          quantity: safeQty,
+          unitPrice: prod.price,
+        },
+      ],
     });
     setCustName('');
     setCustEmail('');
-    showToast(tr('Order created and queued for fulfillment', 'Commande créée et envoyée en préparation', 'Pedido creado y en preparación', 'Bestellung erstellt und eingereiht'));
+    showToast(
+      tr(
+        `Order created & ${safeQty} unit(s) deducted from stock`,
+        `Commande créée & ${safeQty} unité(s) déduite(s) du stock`,
+        `Pedido creado y ${safeQty} unidad(es) descontada(s)`,
+        `Bestellung erstellt & ${safeQty} Stk. vom Bestand abgezogen`
+      )
+    );
     navigate('/apps/ecommerce/admin/order-list');
   };
 
@@ -85,6 +237,13 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
       {[
         { label: tr('Product List', 'Liste produits', 'Lista de productos', 'Produktliste'), path: '/apps/ecommerce/admin/product-list' },
         { label: tr('Product Listing', 'Publier un produit', 'Publicar producto', 'Produkt veröffentlichen'), path: '/apps/ecommerce/admin/product-listing' },
+        { label: tr('Stock Movements', 'Mouvements de stock', 'Movimientos de stock', 'Lagerbewegungen'), path: '/apps/ecommerce/admin/stock-movements' },
+        { label: tr('Warehouses', 'Entrepôts', 'Almacenes', 'Lagerhäuser'), path: '/apps/ecommerce/admin/warehouses' },
+        {
+          label: tr('Purchase Orders', 'Réapprovisionnement', 'Órdenes de compra', 'Bestellaufträge'),
+          path: '/apps/ecommerce/admin/purchase-orders',
+          badge: alertCount > 0 ? alertCount : undefined,
+        },
         { label: tr('Order List', 'Liste commandes', 'Lista de pedidos', 'Bestellliste'), path: '/apps/ecommerce/admin/order-list' },
         { label: tr('Order Details', 'Détails commande', 'Detalles del pedido', 'Bestelldetails'), path: '/apps/ecommerce/admin/order' },
         { label: tr('Create Order', 'Créer commande', 'Crear pedido', 'Bestellung anlegen'), path: '/apps/ecommerce/admin/create-order' },
@@ -98,18 +257,39 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
             key={t.path}
             type="button"
             onClick={() => navigate(t.path)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
               active
                 ? 'bg-[var(--aurora-primary)] text-white'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
             }`}
           >
             {t.label}
+            {t.badge !== undefined && (
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                  active ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {t.badge}
+              </span>
+            )}
           </button>
         );
       })}
     </div>
   );
+
+  if (subRoute === 'stock-movements') {
+    return <StockMovementsView tabBar={tabBar} />;
+  }
+
+  if (subRoute === 'warehouses') {
+    return <WarehousesTransferView tabBar={tabBar} />;
+  }
+
+  if (subRoute === 'purchase-orders') {
+    return <PurchaseOrdersView tabBar={tabBar} />;
+  }
 
   if (subRoute === 'product-listing') {
     return (
@@ -117,8 +297,17 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
         {tabBar}
         <div className="p-6 max-w-4xl space-y-6">
           <div>
-            <h1 className="text-xl font-bold">{tr('Add / Publish Product Listing', 'Ajouter / Publier une fiche produit', 'Añadir / Publicar producto', 'Produkt hinzufügen / veröffentlichen')}</h1>
-            <p className="text-xs text-slate-500 mt-1">{tr('Configure SKU, pricing, inventory stock, and catalog category', 'Configurez la référence SKU, le tarif, le niveau de stock et la catégorie', 'Configura SKU, precio, inventario y categoría', 'SKU, Preis, Lagerbestand und Kategorie konfigurieren')}</p>
+            <h1 className="text-xl font-bold">
+              {tr('Add / Publish Product Listing', 'Ajouter / Publier une fiche produit', 'Añadir / Publicar producto', 'Produkt hinzufügen / veröffentlichen')}
+            </h1>
+            <p className="text-xs text-slate-500 mt-1">
+              {tr(
+                'Configure SKU, purchase cost, pricing, reorder threshold, and initial hub allocation',
+                'Configurez la référence SKU, le coût d’achat, le tarif, le seuil d’alerte et l’entrepôt initial',
+                'Configura SKU, coste, precio, umbral de alerta y almacén inicial',
+                'SKU, Einkaufspreis, Verkaufspreis, Schwellenwert und Lager konfigurieren'
+              )}
+            </p>
           </div>
           <form onSubmit={handleCreateProduct} className="grid grid-cols-1 md:grid-cols-2 gap-4 p-6 rounded-xl border border-[var(--aurora-border)]">
             <div className="md:col-span-2">
@@ -156,13 +345,24 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold mb-1.5">{tr('Unit Price ($)', 'Prix unitaire ($)', 'Precio unitario ($)', 'Einzelpreis ($)')}</label>
+              <label className="block text-xs font-semibold mb-1.5">{tr('Unit Price ($)', 'Prix de vente ($)', 'Precio venta ($)', 'Verkaufspreis ($)')}</label>
               <input
                 type="number"
                 min="1"
                 required
                 value={prodPrice}
                 onChange={(e) => setProdPrice(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-sm outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">{tr('Purchase Cost ($)', 'Coût d’achat ($)', 'Coste unitario ($)', 'Einkaufspreis ($)')}</label>
+              <input
+                type="number"
+                min="1"
+                required
+                value={prodCostPrice}
+                onChange={(e) => setProdCostPrice(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-sm outline-none"
               />
             </div>
@@ -176,6 +376,31 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                 onChange={(e) => setProdStock(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-sm outline-none"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">{tr('Alert Threshold', 'Seuil d’alerte', 'Umbral mínimo', 'Meldebestand')}</label>
+              <input
+                type="number"
+                min="0"
+                required
+                value={prodThreshold}
+                onChange={(e) => setProdThreshold(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-sm outline-none"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold mb-1.5">{tr('Initial Warehouse', 'Entrepôt initial', 'Almacén inicial', 'Eingangslager')}</label>
+              <select
+                value={prodWarehouse}
+                onChange={(e) => setProdWarehouse(e.target.value as WarehouseName)}
+                className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-sm outline-none"
+              >
+                {WAREHOUSE_NAMES.map((w) => (
+                  <option key={w} value={w}>
+                    {w}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="md:col-span-2 flex justify-end gap-3 pt-2">
               <button
@@ -206,7 +431,14 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h1 className="text-xl font-bold">{tr('Admin Order List', 'Gestion des commandes', 'Lista de pedidos', 'Bestellverwaltung')}</h1>
-              <p className="text-xs text-slate-500">{tr('Manage fulfillment statuses and customer shipments', 'Gérez les statuts d’expédition et les livraisons clients', 'Gestiona estados de entrega y envíos', 'Versandstatus und Lieferungen verwalten')}</p>
+              <p className="text-xs text-slate-500">
+                {tr(
+                  'Manage fulfillment statuses — cancelling a linked order automatically restores inventory',
+                  'Gérez les statuts d’expédition — annuler une commande liée réintègre automatiquement le stock',
+                  'Gestiona envíos: cancelar un pedido restaura automáticamente el stock',
+                  'Versandstatus verwalten — Stornierung bucht Bestand automatisch zurück'
+                )}
+              </p>
             </div>
             <button
               type="button"
@@ -248,8 +480,23 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                         aria-label={`${tr('Order status for', 'Statut de la commande', 'Estado del pedido', 'Bestellstatus für')} ${o.id}`}
                         value={o.status}
                         onChange={(e) => {
-                          updateOrderStatus(o.id, e.target.value as typeof o.status);
-                          showToast(tr(`Order ${o.id} updated`, `Commande ${o.id} mise à jour`, `Pedido ${o.id} actualizado`, `Bestellung ${o.id} aktualisiert`));
+                          const nextStatus = e.target.value as typeof o.status;
+                          updateOrderStatus(o.id, nextStatus);
+                          showToast(
+                            nextStatus === 'Cancelled' && o.lineItems?.length
+                              ? tr(
+                                  `Order ${o.id} cancelled & stock restored`,
+                                  `Commande ${o.id} annulée & stock réintégré`,
+                                  `Pedido ${o.id} cancelado y stock restaurado`,
+                                  `Bestellung ${o.id} storniert & Bestand zurückgebucht`
+                                )
+                              : tr(
+                                  `Order ${o.id} updated`,
+                                  `Commande ${o.id} mise à jour`,
+                                  `Pedido ${o.id} actualizado`,
+                                  `Bestellung ${o.id} aktualisiert`
+                                )
+                          );
                         }}
                         className="px-2.5 py-1 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-medium"
                       >
@@ -303,7 +550,7 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
             <h2 className="text-sm font-bold">{tr('Fulfillment Timeline', 'Suivi d’expédition', 'Cronología de envío', 'Versandverlauf')}</h2>
             {[
               { step: tr('Order placed & payment authorized', 'Commande validée & paiement autorisé', 'Pedido realizado y pago autorizado', 'Bestellung aufgegeben & Zahlung autorisiert'), time: tr('Dec 13, 09:12 AM', '13 déc., 09h12', '13 dic., 09:12', '13. Dez., 09:12'), done: true },
-              { step: tr('Allocated from Warehouse A (Rotterdam)', 'Allouée depuis l’entrepôt A (Rotterdam)', 'Asignado desde Almacén A (Róterdam)', 'Aus Lager A (Rotterdam) zugewiesen'), time: tr('Dec 13, 10:05 AM', '13 déc., 10h05', '13 dic., 10:05', '13. Dez., 10:05'), done: true },
+              { step: tr('Allocated from Hub Kinshasa / Rotterdam', 'Allouée depuis l’entrepôt Kinshasa / Rotterdam', 'Asignado desde almacén Kinshasa / Róterdam', 'Aus Lager Kinshasa / Rotterdam zugewiesen'), time: tr('Dec 13, 10:05 AM', '13 déc., 10h05', '13 dic., 10:05', '13. Dez., 10:05'), done: true },
               { step: tr('Carrier pickup scheduled', 'Enlèvement transporteur planifié', 'Recogida programada', 'Abholung durch Spediteur geplant'), time: tr('Dec 13, 02:00 PM', '13 déc., 14h00', '13 dic., 14:00', '13. Dez., 14:00'), done: false },
             ].map((s) => (
               <div key={s.step} className="flex items-center justify-between text-xs py-1.5">
@@ -321,11 +568,24 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
   }
 
   if (subRoute === 'create-order') {
+    const selectedProd = products.find((p) => p.id === selectedProdId) || products[0];
+    const insufficient = selectedProd && qty > selectedProd.stock;
+
     return (
       <div className="w-full bg-[var(--aurora-surface)]">
         {tabBar}
         <div className="p-6 max-w-2xl space-y-5">
-          <h1 className="text-xl font-bold">{tr('Create Manual Order', 'Créer une commande manuelle', 'Crear pedido manual', 'Manuelle Bestellung anlegen')}</h1>
+          <div>
+            <h1 className="text-xl font-bold">{tr('Create Manual Order', 'Créer une commande manuelle', 'Crear pedido manual', 'Manuelle Bestellung anlegen')}</h1>
+            <p className="text-xs text-slate-500 mt-1">
+              {tr(
+                'Submitting this order automatically deducts inventory and logs an audit movement',
+                'La validation déduit automatiquement le stock disponible et enregistre un mouvement d’audit',
+                'Al enviar el pedido se descuenta automáticamente del inventario',
+                'Das Absenden zieht die Menge automatisch vom Lagerbestand ab'
+              )}
+            </p>
+          </div>
           <form onSubmit={handleCreateOrder} className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4">
             <div>
               <label className="block text-xs font-semibold mb-1">{tr('Customer Name', 'Nom du client', 'Nombre del cliente', 'Kundenname')}</label>
@@ -358,8 +618,8 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                   className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-sm"
                 >
                   {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} (${p.price})
+                    <option key={p.id} value={p.id} disabled={p.stock <= 0}>
+                      {p.name} (${p.price}) · {tr('Stock', 'Stock', 'Stock', 'Bestand')}: {p.stock}
                     </option>
                   ))}
                 </select>
@@ -369,13 +629,29 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                 <input
                   type="number"
                   min={1}
+                  max={Math.max(1, selectedProd?.stock || 1)}
                   value={qty}
-                  onChange={(e) => setQty(Number(e.target.value) || 1)}
+                  onChange={(e) => setQty(Math.max(1, Number(e.target.value) || 1))}
                   className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-sm"
                 />
               </div>
             </div>
-            <button type="submit" className="px-5 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold">
+            {insufficient && (
+              <div className="p-3 rounded-lg bg-amber-50 text-amber-800 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                {tr(
+                  `Only ${selectedProd.stock} unit(s) currently available in stock.`,
+                  `Seulement ${selectedProd.stock} unité(s) disponible(s) en stock.`,
+                  `Solo quedan ${selectedProd.stock} unidad(es) en stock.`,
+                  `Nur ${selectedProd.stock} Einheit(en) auf Lager.`
+                )}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={!selectedProd || selectedProd.stock <= 0}
+              className="px-5 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold disabled:opacity-40"
+            >
               {tr('Submit Order', 'Valider la commande', 'Enviar pedido', 'Bestellung absenden')}
             </button>
           </form>
@@ -405,7 +681,15 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                       type="button"
                       onClick={() => {
                         setRefunds((prev) => prev.map((x) => (x.id === rf.id ? { ...x, status: 'Approved' } : x)));
-                        showToast(tr(`Refund ${rf.id} approved`, `Remboursement ${rf.id} approuvé`, `Reembolso ${rf.id} aprobado`, `Erstattung ${rf.id} genehmigt`));
+                        restoreOrderStock(rf.orderId, `Refund ${rf.id} approved`);
+                        showToast(
+                          tr(
+                            `Refund ${rf.id} approved & stock restored`,
+                            `Remboursement ${rf.id} approuvé & stock réintégré`,
+                            `Reembolso ${rf.id} aprobado y stock restaurado`,
+                            `Erstattung ${rf.id} genehmigt & Bestand zurückgebucht`
+                          )
+                        );
                       }}
                       className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
                     >
@@ -484,17 +768,26 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
     );
   }
 
-  // Default: Product List
+  // Default: Enhanced Product Inventory List
   return (
     <div className="w-full bg-[var(--aurora-surface)]">
       {tabBar}
       <div className="p-6 space-y-5">
+        <StockValuationStrip onFilterAlerts={() => setAlertsOnly((prev) => !prev)} alertsOnly={alertsOnly} />
+
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold">{tr('Product Inventory List', 'Inventaire des produits', 'Inventario de productos', 'Produktbestand')}</h1>
-            <p className="text-xs text-slate-500">{tr('Manage SKUs, pricing margins, stock levels, and categories', 'Gérez les références SKU, marges, niveaux de stock et catégories', 'Gestiona SKUs, márgenes, niveles de stock y categorías', 'SKUs, Margen, Lagerbestände und Kategorien verwalten')}</p>
+            <p className="text-xs text-slate-500">
+              {tr(
+                'Adjust stock inline, edit SKU alert thresholds, inspect multi-warehouse balances, or sync via CSV',
+                'Ajustez le stock en direct, modifiez les seuils d’alerte, suivez les entrepôts ou importez en CSV',
+                'Ajusta el stock en línea, edita umbrales, consulta almacenes o sincroniza vía CSV',
+                'Bestand direkt anpassen, Schwellenwerte ändern, Lager prüfen oder per CSV abgleichen'
+              )}
+            </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -518,6 +811,34 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
             </select>
             <button
               type="button"
+              onClick={() => setAlertsOnly((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold ${
+                alertsOnly
+                  ? 'border-amber-500 bg-amber-50 text-amber-800'
+                  : 'border-[var(--aurora-border)] text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              {tr('Low Stock', 'Alertes', 'Alertas', 'Warnungen')} ({alertCount})
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {tr('Export CSV', 'Exporter CSV', 'Exportar CSV', 'CSV-Export')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCsvDrawerOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              {tr('Import CSV', 'Importer CSV', 'Importar CSV', 'CSV-Import')}
+            </button>
+            <button
+              type="button"
               onClick={() => navigate('/apps/ecommerce/admin/product-listing')}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
             >
@@ -526,44 +847,170 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
           </div>
         </div>
 
+        {csvDrawerOpen && (
+          <form
+            onSubmit={handleApplyCsvImport}
+            className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold">
+                {tr('Bulk CSV Stock Sync (SKU,NewStock)', 'Synchronisation CSV en masse (SKU,NouveauStock)', 'Sincronización masiva CSV (SKU,Stock)', 'CSV-Massenabgleich (SKU,Bestand)')}
+              </div>
+              <div className="flex items-center gap-2 text-xs">
+                <span>{tr('Target Hub:', 'Entrepôt cible :', 'Almacén:', 'Ziellager:')}</span>
+                <select
+                  value={csvWarehouse}
+                  onChange={(e) => setCsvWarehouse(e.target.value as WarehouseName)}
+                  className="px-2.5 py-1 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+                >
+                  {WAREHOUSE_NAMES.map((w) => (
+                    <option key={w} value={w}>
+                      {w}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <textarea
+              rows={3}
+              value={csvText}
+              onChange={(e) => setCsvText(e.target.value)}
+              aria-label={tr('CSV stock data', 'Données stock CSV', 'Datos CSV', 'CSV-Bestandsdaten')}
+              className="w-full p-2.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] font-mono-num text-xs outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCsvDrawerOpen(false)}
+                className="px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold"
+              >
+                {tr('Close', 'Fermer', 'Cerrar', 'Schließen')}
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
+              >
+                {tr('Apply CSV Stock', 'Appliquer le CSV', 'Aplicar CSV', 'CSV anwenden')}
+              </button>
+            </div>
+          </form>
+        )}
+
         <div className="overflow-x-auto border border-[var(--aurora-border)] rounded-xl">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-semibold text-slate-500">
-                <th className="py-3 px-4">{tr('Product', 'Produit', 'Producto', 'Produkt')}</th>
+                <th className="py-3 px-4">{tr('Product & Warehouses', 'Produit & Entrepôts', 'Producto y almacenes', 'Produkt & Lager')}</th>
                 <th className="py-3 px-4">{tr('SKU', 'SKU', 'SKU', 'SKU')}</th>
                 <th className="py-3 px-4">{tr('Category', 'Catégorie', 'Categoría', 'Kategorie')}</th>
-                <th className="py-3 px-4 text-right">{tr('Price', 'Prix', 'Precio', 'Preis')}</th>
-                <th className="py-3 px-4 text-right">{tr('Stock', 'Stock', 'Stock', 'Bestand')}</th>
+                <th className="py-3 px-4 text-right">{tr('Price / Cost', 'Prix / Coût', 'Precio / Coste', 'Preis / Einkauf')}</th>
+                <th className="py-3 px-4 text-center">{tr('Stock Adjust', 'Ajuster Stock', 'Ajustar Stock', 'Bestand')}</th>
+                <th className="py-3 px-4 text-center">{tr('Threshold', 'Seuil alerte', 'Umbral', 'Meldeschwelle')}</th>
                 <th className="py-3 px-4 text-right">{tr('Status', 'Statut', 'Estado', 'Status')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--aurora-border)] text-xs">
-              {filteredProducts.map((p) => (
-                <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <td className="py-3 px-4 flex items-center gap-3">
-                    <img src={p.image} alt={p.name} referrerPolicy="no-referrer" className="w-9 h-9 rounded-lg object-cover border border-slate-100" />
-                    <span className="font-semibold text-slate-900 dark:text-white">{p.name}</span>
-                  </td>
-                  <td className="py-3 px-4 font-mono-num text-slate-500">{p.sku}</td>
-                  <td className="py-3 px-4">{translateToken(p.category, lang)}</td>
-                  <td className="py-3 px-4 text-right font-semibold tabular-nums">{formatCurrency(p.price)}</td>
-                  <td className="py-3 px-4 text-right tabular-nums">{p.stock}</td>
-                  <td className="py-3 px-4 text-right">
-                    <span
-                      className={`px-2 py-0.5 rounded-full font-semibold ${
-                        p.stockStatus === 'In Stock'
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : p.stockStatus === 'Low Stock'
-                          ? 'bg-amber-50 text-amber-700'
-                          : 'bg-rose-50 text-rose-700'
-                      }`}
-                    >
-                      {translateToken(p.stockStatus, lang)}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+              {filteredProducts.map((p) => {
+                const hubs = getWarehouseBreakdown(p);
+                const threshold = getProductThreshold(p);
+                const cost = getProductCostPrice(p);
+                return (
+                  <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={p.image}
+                          alt={p.name}
+                          referrerPolicy="no-referrer"
+                          className="w-9 h-9 rounded-lg object-cover border border-slate-100 shrink-0"
+                        />
+                        <div>
+                          <div className="font-semibold text-slate-900 dark:text-white">{p.name}</div>
+                          <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                            KIN: {hubs.Kinshasa} · LUB: {hubs.Lubumbashi} · RTM: {hubs.Rotterdam}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 font-mono-num text-slate-500">{p.sku}</td>
+                    <td className="py-3 px-4">{translateToken(p.category, lang)}</td>
+                    <td className="py-3 px-4 text-right tabular-nums">
+                      <div className="font-semibold">{formatCurrency(p.price)}</div>
+                      <div className="text-[11px] text-slate-500">{tr('Cost', 'Coût', 'Coste', 'EK')}: {formatCurrency(cost)}</div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center justify-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`${tr('Decrease stock for', 'Réduire le stock de', 'Reducir stock de', 'Bestand verringern für')} ${p.name}`}
+                          onClick={() => {
+                            adjustProductStock(p.id, -1, {
+                              type: 'Adjustment',
+                              warehouse: 'Kinshasa',
+                              reason: tr('Inline adjustment (-1)', 'Ajustement direct (-1)', 'Ajuste directo (-1)', 'Direktkorrektur (-1)'),
+                            });
+                          }}
+                          disabled={p.stock <= 0}
+                          className="w-6 h-6 rounded border border-[var(--aurora-border)] font-bold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35"
+                        >
+                          −
+                        </button>
+                        <span className="w-9 text-center font-bold tabular-nums">{p.stock}</span>
+                        <button
+                          type="button"
+                          aria-label={`${tr('Increase stock for', 'Augmenter le stock de', 'Aumentar stock de', 'Bestand erhöhen für')} ${p.name}`}
+                          onClick={() => {
+                            adjustProductStock(p.id, 1, {
+                              type: 'Adjustment',
+                              warehouse: 'Kinshasa',
+                              reason: tr('Inline adjustment (+1)', 'Ajustement direct (+1)', 'Ajuste directo (+1)', 'Direktkorrektur (+1)'),
+                            });
+                          }}
+                          className="w-6 h-6 rounded border border-[var(--aurora-border)] font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 text-center">
+                      <input
+                        type="number"
+                        min={0}
+                        aria-label={`${tr('Reorder threshold for', 'Seuil d’alerte pour', 'Umbral para', 'Meldebestand für')} ${p.name}`}
+                        value={threshold}
+                        onChange={(e) => updateProductThreshold(p.id, Number(e.target.value) || 0)}
+                        className="w-14 px-2 py-1 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-center tabular-nums text-xs"
+                      />
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold ${
+                            p.stockStatus === 'In Stock'
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : p.stockStatus === 'Low Stock'
+                              ? 'bg-amber-50 text-amber-700'
+                              : 'bg-rose-50 text-rose-700'
+                          }`}
+                        >
+                          {translateToken(p.stockStatus, lang)}
+                        </span>
+                        {p.stockStatus !== 'In Stock' && (
+                          <button
+                            type="button"
+                            onClick={() => navigate('/apps/ecommerce/admin/purchase-orders')}
+                            title={tr('Restock via Purchase Order', 'Réapprovisionner', 'Reponer', 'Nachbestellen')}
+                            aria-label={`${tr('Restock', 'Réapprovisionner', 'Reponer', 'Nachbestellen')} ${p.name}`}
+                            className="p-1 rounded-md text-[var(--aurora-primary)] hover:bg-[var(--aurora-primary-soft)]"
+                          >
+                            <PackagePlus className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
