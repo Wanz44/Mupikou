@@ -28,6 +28,21 @@ import {
   type PurchaseOrderItem,
   type WarehouseName,
 } from '../utils/platformLogic';
+import {
+  DEFAULT_SYNC_META,
+  SYNC_META_KEY,
+  SYNC_QUEUE_KEY,
+  deriveSyncStatusKind,
+  enqueueSyncOperation,
+  reconcileWorkspaceState,
+  safeReadJson,
+  safeWriteJson,
+  type PendingSyncOp,
+  type SyncEntity,
+  type SyncMeta,
+  type SyncStatusKind,
+  type WorkspaceSnapshot,
+} from '../utils/offlineSync';
 import { tx } from '../utils/i18n';
 
 export type NavMenuType = 'combo' | 'sidenav' | 'topnav';
@@ -164,6 +179,16 @@ interface AuroraContextValue {
   toastMessage: string | null;
   showToast: (msg: string) => void;
   tr: (en: string, fr: string, es?: string, de?: string) => string;
+  syncState: {
+    isOnline: boolean;
+    isSyncing: boolean;
+    pendingCount: number;
+    databaseConfigured: boolean;
+    lastSyncedAt: string | null;
+    version: number;
+    statusKind: SyncStatusKind;
+  };
+  syncNow: (manual?: boolean) => Promise<void>;
 }
 
 const DEFAULT_SETTINGS: ThemeSettings = {
@@ -310,6 +335,18 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerSeconds, setTimerSeconds] = useState(4932);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [pendingQueue, setPendingQueue] = useState<PendingSyncOp[]>(() =>
+    typeof window !== 'undefined' ? safeReadJson<PendingSyncOp[]>(window.localStorage, SYNC_QUEUE_KEY, []) : []
+  );
+  const [syncMeta, setSyncMeta] = useState<SyncMeta>(() =>
+    typeof window !== 'undefined'
+      ? safeReadJson<SyncMeta>(window.localStorage, SYNC_META_KEY, DEFAULT_SYNC_META)
+      : DEFAULT_SYNC_META
+  );
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -319,6 +356,10 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     (en: string, fr: string, es?: string, de?: string) => tx(settings.language, en, fr, es, de),
     [settings.language]
   );
+
+  const queueSyncOp = useCallback((entity: SyncEntity, action: string, summary: string) => {
+    setPendingQueue((prev) => enqueueSyncOperation(prev, { entity, action, summary }));
+  }, []);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -383,6 +424,239 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     calendarEvents,
     projects,
   ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    safeWriteJson(window.localStorage, SYNC_QUEUE_KEY, pendingQueue);
+  }, [pendingQueue]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    safeWriteJson(window.localStorage, SYNC_META_KEY, syncMeta);
+  }, [syncMeta]);
+
+  const buildSnapshot = useCallback(
+    (): WorkspaceSnapshot => ({
+      products,
+      stockMovements,
+      purchaseOrders,
+      orders,
+      deals,
+      kanbanTasks,
+      cart,
+      wishlist,
+      invoices,
+      calendarEvents,
+      projects,
+    }),
+    [
+      products,
+      stockMovements,
+      purchaseOrders,
+      orders,
+      deals,
+      kanbanTasks,
+      cart,
+      wishlist,
+      invoices,
+      calendarEvents,
+      projects,
+    ]
+  );
+
+  const applyRemoteSnapshot = useCallback((remote: WorkspaceSnapshot) => {
+    if (Array.isArray(remote.products)) setProducts(remote.products as ProductItem[]);
+    if (Array.isArray(remote.stockMovements)) setStockMovements(remote.stockMovements as StockMovement[]);
+    if (Array.isArray(remote.purchaseOrders)) setPurchaseOrders(remote.purchaseOrders as PurchaseOrder[]);
+    if (Array.isArray(remote.orders)) setOrders(remote.orders as OrderRecord[]);
+    if (Array.isArray(remote.deals)) setDeals(remote.deals as DealItem[]);
+    if (Array.isArray(remote.kanbanTasks)) setKanbanTasks(remote.kanbanTasks as KanbanTask[]);
+    if (Array.isArray(remote.cart)) setCart(remote.cart as CartItem[]);
+    if (Array.isArray(remote.wishlist)) setWishlist(remote.wishlist as string[]);
+    if (Array.isArray(remote.invoices)) setInvoices(remote.invoices as InvoiceRecord[]);
+    if (Array.isArray(remote.calendarEvents)) setCalendarEvents(remote.calendarEvents as CalendarEventItem[]);
+    if (Array.isArray(remote.projects)) setProjects(remote.projects as ProjectRecord[]);
+  }, []);
+
+  const syncInFlightRef = React.useRef(false);
+  const initialPullDoneRef = React.useRef(false);
+
+  const syncNow = useCallback(
+    async (manual = false) => {
+      if (syncInFlightRef.current) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+        if (manual) {
+          showToast(
+            tr(
+              'Offline: changes saved in localStorage and queued for sync.',
+              'Hors ligne : modifications enregistrées en local et mises en file d’attente.',
+              'Sin conexión: cambios guardados localmente en cola.',
+              'Offline: Änderungen lokal gespeichert und zur Synchronisierung vorgemerkt.'
+            )
+          );
+        }
+        return;
+      }
+
+      syncInFlightRef.current = true;
+      setIsSyncing(true);
+      try {
+        const pullRes = await fetch(`/api/sync?workspaceId=${encodeURIComponent(syncMeta.workspaceId)}`);
+        if (!pullRes.ok) throw new Error(`Sync fetch status ${pullRes.status}`);
+        const pullData = (await pullRes.json()) as {
+          ok: boolean;
+          configured: boolean;
+          mode: 'neon' | 'local-only';
+          snapshot: Partial<WorkspaceSnapshot> | null;
+          version: number;
+          updatedAt: string | null;
+        };
+
+        const localSnapshot = buildSnapshot();
+        const reconciled = reconcileWorkspaceState({
+          local: localSnapshot,
+          remote: pullData.snapshot,
+          pendingQueue,
+          localVersion: syncMeta.version,
+          remoteVersion: pullData.version || 0,
+        });
+
+        if (reconciled.source === 'remote') {
+          applyRemoteSnapshot(reconciled.merged);
+          setSyncMeta((prev) => ({
+            ...prev,
+            version: pullData.version || prev.version,
+            lastSyncedAt: pullData.updatedAt || new Date().toISOString(),
+            databaseConfigured: Boolean(pullData.configured),
+            provider: pullData.configured ? 'neon-postgres' : 'local-storage',
+          }));
+          if (manual) {
+            showToast(
+              tr(
+                'Workspace synchronized from Neon PostgreSQL.',
+                'Espace synchronisé depuis Neon PostgreSQL.',
+                'Sincronizado desde Neon PostgreSQL.',
+                'Aus Neon PostgreSQL synchronisiert.'
+              )
+            );
+          }
+          return;
+        }
+
+        if (!pullData.configured) {
+          setSyncMeta((prev) => ({
+            ...prev,
+            databaseConfigured: false,
+            provider: 'local-storage',
+            lastSyncedAt: new Date().toISOString(),
+          }));
+          if (manual) {
+            showToast(
+              tr(
+                'Saved locally in localStorage (add DATABASE_URL to enable Neon PostgreSQL cloud sync).',
+                'Sauvegardé localement dans localStorage (ajoutez DATABASE_URL pour activer Neon PostgreSQL).',
+                'Guardado localmente en localStorage (añade DATABASE_URL para Neon PostgreSQL).',
+                'Lokal im localStorage gespeichert (DATABASE_URL für Neon PostgreSQL hinzufügen).'
+              )
+            );
+          }
+          return;
+        }
+
+        if (reconciled.shouldPush || manual) {
+          const pushRes = await fetch('/api/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              workspaceId: syncMeta.workspaceId,
+              baseVersion: Math.max(syncMeta.version, pullData.version || 0),
+              snapshot: reconciled.merged,
+              pendingOperations: pendingQueue,
+            }),
+          });
+          if (!pushRes.ok) throw new Error(`Sync push status ${pushRes.status}`);
+          const pushData = (await pushRes.json()) as {
+            ok: boolean;
+            configured: boolean;
+            syncedAt: string;
+            version: number;
+          };
+          setPendingQueue([]);
+          setSyncMeta((prev) => ({
+            ...prev,
+            version: pushData.version || prev.version + 1,
+            lastSyncedAt: pushData.syncedAt || new Date().toISOString(),
+            databaseConfigured: Boolean(pushData.configured),
+            provider: pushData.configured ? 'neon-postgres' : 'local-storage',
+          }));
+          if (manual) {
+            showToast(
+              tr(
+                'Synced with Neon PostgreSQL & localStorage.',
+                'Synchronisé avec Neon PostgreSQL et localStorage.',
+                'Sincronizado con Neon PostgreSQL y localStorage.',
+                'Mit Neon PostgreSQL und localStorage synchronisiert.'
+              )
+            );
+          }
+        } else {
+          setSyncMeta((prev) => ({
+            ...prev,
+            databaseConfigured: Boolean(pullData.configured),
+            provider: pullData.configured ? 'neon-postgres' : 'local-storage',
+            lastSyncedAt: prev.lastSyncedAt || pullData.updatedAt || new Date().toISOString(),
+          }));
+          if (manual) {
+            showToast(
+              tr(
+                'Already up to date with Neon PostgreSQL.',
+                'Déjà à jour avec Neon PostgreSQL.',
+                'Ya actualizado con Neon PostgreSQL.',
+                'Bereits aktuell mit Neon PostgreSQL.'
+              )
+            );
+          }
+        }
+      } catch {
+        // Keep mutations safely in localStorage queue while offline or unreachable
+      } finally {
+        syncInFlightRef.current = false;
+        setIsSyncing(false);
+      }
+    },
+    [applyRemoteSnapshot, buildSnapshot, pendingQueue, showToast, syncMeta.version, syncMeta.workspaceId, tr]
+  );
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      void syncNow(false);
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [syncNow]);
+
+  useEffect(() => {
+    if (initialPullDoneRef.current) return;
+    initialPullDoneRef.current = true;
+    void syncNow(false);
+  }, [syncNow]);
+
+  useEffect(() => {
+    if (!isOnline || pendingQueue.length === 0 || !syncMeta.databaseConfigured) return;
+    const timer = setTimeout(() => {
+      void syncNow(false);
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [isOnline, pendingQueue.length, syncMeta.databaseConfigured, syncNow]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -475,24 +749,29 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
 
         return prev.map((p) => (p.id === productId ? updatedProduct : p));
       });
+      queueSyncOp('products', 'adjust_stock', `${productId} (${delta >= 0 ? '+' : ''}${delta})`);
     },
-    [pushLowStockAlertIfNeeded]
+    [pushLowStockAlertIfNeeded, queueSyncOp, tr]
   );
 
-  const updateProductThreshold = useCallback((productId: string, threshold: number) => {
-    const safeThreshold = Math.max(0, Math.floor(threshold));
-    setProducts((prev) =>
-      prev.map((p) =>
-        p.id === productId
-          ? {
-              ...p,
-              reorderThreshold: safeThreshold,
-              stockStatus: deriveStockStatus(p.stock, safeThreshold),
-            }
-          : p
-      )
-    );
-  }, []);
+  const updateProductThreshold = useCallback(
+    (productId: string, threshold: number) => {
+      const safeThreshold = Math.max(0, Math.floor(threshold));
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id === productId
+            ? {
+                ...p,
+                reorderThreshold: safeThreshold,
+                stockStatus: deriveStockStatus(p.stock, safeThreshold),
+              }
+            : p
+        )
+      );
+      queueSyncOp('products', 'update_threshold', `${productId} -> ${safeThreshold}`);
+    },
+    [queueSyncOp]
+  );
 
   const transferStock = useCallback(
     (
@@ -536,9 +815,10 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         }
         return prev.map((p) => (p.id === productId ? result.product : p));
       });
+      queueSyncOp('stockMovements', 'transfer_stock', `${productId}: ${fromWarehouse} -> ${toWarehouse}`);
       return moved;
     },
-    []
+    [queueSyncOp, tr]
   );
 
   const createPurchaseOrder = useCallback(
@@ -560,9 +840,10 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         totalCost: Number(totalCost.toFixed(2)),
       };
       setPurchaseOrders((prev) => [po, ...prev]);
+      queueSyncOp('purchaseOrders', 'create_po', po.id);
       return po;
     },
-    []
+    [queueSyncOp]
   );
 
   const receivePurchaseOrder = useCallback(
@@ -571,6 +852,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       if (!targetPo || targetPo.status === 'Received') return;
 
       setPurchaseOrders((prev) => prev.map((po) => (po.id === poId ? { ...po, status: 'Received' } : po)));
+      queueSyncOp('purchaseOrders', 'receive_po', poId);
       for (const line of targetPo.items) {
         adjustProductStock(line.productId, line.quantity, {
           type: 'Inbound',
@@ -580,7 +862,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [purchaseOrders, adjustProductStock, tr]
+    [purchaseOrders, adjustProductStock, queueSyncOp, tr]
   );
 
   const importInventoryCsv = useCallback(
@@ -612,40 +894,44 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     [products, adjustProductStock, tr]
   );
 
-  const addProduct = useCallback((p: Omit<ProductItem, 'id'>) => {
-    const id = String(Date.now());
-    const threshold = p.reorderThreshold ?? 10;
-    const costPrice = p.costPrice ?? Number((p.price * 0.6).toFixed(2));
-    const warehouseStock = p.warehouseStock ?? { Kinshasa: p.stock, Lubumbashi: 0, Rotterdam: 0 };
-    const newProd: ProductItem = {
-      ...p,
-      id,
-      reorderThreshold: threshold,
-      costPrice,
-      warehouseStock,
-      stockStatus: deriveStockStatus(p.stock, threshold),
-    };
-    setProducts((prev) => [newProd, ...prev]);
-    if (p.stock > 0) {
-      setStockMovements((prev) => [
-        {
-          id: `MOV-${Date.now().toString().slice(-5)}`,
-          date: formatNowTimestamp(),
-          productId: id,
-          sku: p.sku,
-          productName: p.name,
-          type: 'Inbound',
-          delta: p.stock,
-          previousStock: 0,
-          nextStock: p.stock,
-          warehouse: 'Kinshasa',
-          reason: 'Initial catalog product creation',
-          actor: 'Captain',
-        },
-        ...prev,
-      ]);
-    }
-  }, []);
+  const addProduct = useCallback(
+    (p: Omit<ProductItem, 'id'>) => {
+      const id = String(Date.now());
+      const threshold = p.reorderThreshold ?? 10;
+      const costPrice = p.costPrice ?? Number((p.price * 0.6).toFixed(2));
+      const warehouseStock = p.warehouseStock ?? { Kinshasa: p.stock, Lubumbashi: 0, Rotterdam: 0 };
+      const newProd: ProductItem = {
+        ...p,
+        id,
+        reorderThreshold: threshold,
+        costPrice,
+        warehouseStock,
+        stockStatus: deriveStockStatus(p.stock, threshold),
+      };
+      setProducts((prev) => [newProd, ...prev]);
+      queueSyncOp('products', 'create_product', p.sku);
+      if (p.stock > 0) {
+        setStockMovements((prev) => [
+          {
+            id: `MOV-${Date.now().toString().slice(-5)}`,
+            date: formatNowTimestamp(),
+            productId: id,
+            sku: p.sku,
+            productName: p.name,
+            type: 'Inbound',
+            delta: p.stock,
+            previousStock: 0,
+            nextStock: p.stock,
+            warehouse: 'Kinshasa',
+            reason: 'Initial catalog product creation',
+            actor: 'Captain',
+          },
+          ...prev,
+        ]);
+      }
+    },
+    [queueSyncOp]
+  );
 
   const restoreOrderStock = useCallback(
     (orderId: string, reason?: string) => {
@@ -667,6 +953,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     (id: string, status: OrderRecord['status']) => {
       const existing = orders.find((o) => o.id === id);
       setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
+      queueSyncOp('orders', 'update_order_status', `${id} -> ${status}`);
       if (existing && existing.status !== 'Cancelled' && status === 'Cancelled' && existing.lineItems?.length) {
         for (const line of existing.lineItems) {
           adjustProductStock(line.productId, line.quantity, {
@@ -678,12 +965,13 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [orders, adjustProductStock]
+    [orders, adjustProductStock, queueSyncOp]
   );
 
   const addOrder = useCallback(
     (order: OrderRecord) => {
       setOrders((prev) => [order, ...prev]);
+      queueSyncOp('orders', 'create_order', order.id);
       if (order.lineItems?.length) {
         for (const line of order.lineItems) {
           adjustProductStock(line.productId, -Math.abs(line.quantity), {
@@ -696,63 +984,98 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [adjustProductStock, tr]
+    [adjustProductStock, queueSyncOp, tr]
   );
 
-  const moveDealStage = useCallback((id: string, stage: DealItem['stage']) => {
-    const probMap: Record<DealItem['stage'], number> = {
-      Lead: 20,
-      Qualified: 40,
-      Proposal: 65,
-      Negotiation: 80,
-      'Closed Won': 100,
-    };
-    setDeals((prev) => prev.map((d) => (d.id === id ? { ...d, stage, probability: probMap[stage] } : d)));
-  }, []);
+  const moveDealStage = useCallback(
+    (id: string, stage: DealItem['stage']) => {
+      const probMap: Record<DealItem['stage'], number> = {
+        Lead: 20,
+        Qualified: 40,
+        Proposal: 65,
+        Negotiation: 80,
+        'Closed Won': 100,
+      };
+      setDeals((prev) => prev.map((d) => (d.id === id ? { ...d, stage, probability: probMap[stage] } : d)));
+      queueSyncOp('deals', 'move_deal', `${id} -> ${stage}`);
+    },
+    [queueSyncOp]
+  );
 
-  const addDeal = useCallback((deal: Omit<DealItem, 'id'>) => {
-    setDeals((prev) => [{ ...deal, id: `DL-${Date.now().toString().slice(-3)}` }, ...prev]);
-  }, []);
+  const addDeal = useCallback(
+    (deal: Omit<DealItem, 'id'>) => {
+      setDeals((prev) => [{ ...deal, id: `DL-${Date.now().toString().slice(-3)}` }, ...prev]);
+      queueSyncOp('deals', 'create_deal', deal.title);
+    },
+    [queueSyncOp]
+  );
 
-  const moveKanbanTask = useCallback((id: string, column: KanbanTask['column']) => {
-    setKanbanTasks((prev) => prev.map((t) => (t.id === id ? { ...t, column } : t)));
-  }, []);
+  const moveKanbanTask = useCallback(
+    (id: string, column: KanbanTask['column']) => {
+      setKanbanTasks((prev) => prev.map((t) => (t.id === id ? { ...t, column } : t)));
+      queueSyncOp('kanbanTasks', 'move_task', `${id} -> ${column}`);
+    },
+    [queueSyncOp]
+  );
 
-  const addKanbanTask = useCallback((task: Omit<KanbanTask, 'id'>) => {
-    setKanbanTasks((prev) => [{ ...task, id: `TSK-${Date.now().toString().slice(-4)}` }, ...prev]);
-  }, []);
+  const addKanbanTask = useCallback(
+    (task: Omit<KanbanTask, 'id'>) => {
+      setKanbanTasks((prev) => [{ ...task, id: `TSK-${Date.now().toString().slice(-4)}` }, ...prev]);
+      queueSyncOp('kanbanTasks', 'create_task', task.title);
+    },
+    [queueSyncOp]
+  );
 
-  const addToCart = useCallback((item: CartItem) => {
-    setCart((prev) => {
-      const existing = prev.find((c) => c.productId === item.productId);
-      if (existing) {
-        return prev.map((c) =>
-          c.productId === item.productId ? { ...c, quantity: c.quantity + item.quantity } : c
-        );
+  const addToCart = useCallback(
+    (item: CartItem) => {
+      setCart((prev) => {
+        const existing = prev.find((c) => c.productId === item.productId);
+        if (existing) {
+          return prev.map((c) =>
+            c.productId === item.productId ? { ...c, quantity: c.quantity + item.quantity } : c
+          );
+        }
+        return [...prev, item];
+      });
+      queueSyncOp('cart', 'add_to_cart', item.productId);
+    },
+    [queueSyncOp]
+  );
+
+  const updateCartQty = useCallback(
+    (productId: string, qty: number) => {
+      if (qty <= 0) {
+        setCart((prev) => prev.filter((c) => c.productId !== productId));
+      } else {
+        setCart((prev) => prev.map((c) => (c.productId === productId ? { ...c, quantity: qty } : c)));
       }
-      return [...prev, item];
-    });
-  }, []);
+      queueSyncOp('cart', 'update_cart_qty', `${productId} -> ${qty}`);
+    },
+    [queueSyncOp]
+  );
 
-  const updateCartQty = useCallback((productId: string, qty: number) => {
-    if (qty <= 0) {
+  const removeFromCart = useCallback(
+    (productId: string) => {
       setCart((prev) => prev.filter((c) => c.productId !== productId));
-    } else {
-      setCart((prev) => prev.map((c) => (c.productId === productId ? { ...c, quantity: qty } : c)));
-    }
-  }, []);
+      queueSyncOp('cart', 'remove_from_cart', productId);
+    },
+    [queueSyncOp]
+  );
 
-  const removeFromCart = useCallback((productId: string) => {
-    setCart((prev) => prev.filter((c) => c.productId !== productId));
-  }, []);
+  const clearCart = useCallback(() => {
+    setCart([]);
+    queueSyncOp('cart', 'clear_cart', 'cleared');
+  }, [queueSyncOp]);
 
-  const clearCart = useCallback(() => setCart([]), []);
-
-  const toggleWishlist = useCallback((productId: string) => {
-    setWishlist((prev) =>
-      prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId]
-    );
-  }, []);
+  const toggleWishlist = useCallback(
+    (productId: string) => {
+      setWishlist((prev) =>
+        prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId]
+      );
+      queueSyncOp('wishlist', 'toggle_wishlist', productId);
+    },
+    [queueSyncOp]
+  );
 
   const markAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
@@ -792,22 +1115,52 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     setPayroll((prev) => prev.map((p) => (p.id === id ? { ...p, status } : p)));
   }, []);
 
-  const addInvoice = useCallback((inv: InvoiceRecord) => {
-    setInvoices((prev) => [inv, ...prev]);
-  }, []);
+  const addInvoice = useCallback(
+    (inv: InvoiceRecord) => {
+      setInvoices((prev) => [inv, ...prev]);
+      queueSyncOp('invoices', 'create_invoice', inv.id);
+    },
+    [queueSyncOp]
+  );
 
-  const addCalendarEvent = useCallback((ev: Omit<CalendarEventItem, 'id'>) => {
-    setCalendarEvents((prev) => [...prev, { ...ev, id: `EV-${Date.now()}` }]);
-  }, []);
+  const addCalendarEvent = useCallback(
+    (ev: Omit<CalendarEventItem, 'id'>) => {
+      setCalendarEvents((prev) => [...prev, { ...ev, id: `EV-${Date.now()}` }]);
+      queueSyncOp('calendarEvents', 'create_event', ev.title);
+    },
+    [queueSyncOp]
+  );
 
-  const addProject = useCallback((proj: Omit<ProjectRecord, 'id'>) => {
-    setProjects((prev) => [{ ...proj, id: `PRJ-${Date.now().toString().slice(-3)}` }, ...prev]);
-  }, []);
+  const addProject = useCallback(
+    (proj: Omit<ProjectRecord, 'id'>) => {
+      setProjects((prev) => [{ ...proj, id: `PRJ-${Date.now().toString().slice(-3)}` }, ...prev]);
+      queueSyncOp('projects', 'create_project', proj.name);
+    },
+    [queueSyncOp]
+  );
 
   const resetTimer = useCallback(() => {
     setTimerRunning(false);
     setTimerSeconds(0);
   }, []);
+
+  const syncState = React.useMemo(
+    () => ({
+      isOnline,
+      isSyncing,
+      pendingCount: pendingQueue.length,
+      databaseConfigured: syncMeta.databaseConfigured,
+      lastSyncedAt: syncMeta.lastSyncedAt,
+      version: syncMeta.version,
+      statusKind: deriveSyncStatusKind({
+        isOnline,
+        pendingCount: pendingQueue.length,
+        databaseConfigured: syncMeta.databaseConfigured,
+        isSyncing,
+      }),
+    }),
+    [isOnline, isSyncing, pendingQueue.length, syncMeta.databaseConfigured, syncMeta.lastSyncedAt, syncMeta.version]
+  );
 
   return (
     <AuroraContext.Provider
@@ -870,6 +1223,8 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         toastMessage,
         showToast,
         tr,
+        syncState,
+        syncNow,
       }}
     >
       {children}

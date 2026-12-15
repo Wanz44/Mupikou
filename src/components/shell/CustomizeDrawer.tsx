@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, RotateCcw, Sun, Moon, Settings, Globe } from 'lucide-react';
+import { X, RotateCcw, Sun, Moon, Settings, Globe, Database, RefreshCw, WifiOff, CheckCircle2 } from 'lucide-react';
 import { useAurora, type NavMenuType, type SidenavShape, type ThemePreset } from '../../context/AuroraContext';
 
 const PRESETS: { id: ThemePreset; label: string; color: string }[] = [
@@ -90,7 +90,7 @@ const PRESET_NAMES: Record<string, Record<ThemePreset, string>> = {
 };
 
 export function CustomizeDrawer() {
-  const { settings, updateSettings, resetSettings, customizerOpen, setCustomizerOpen, showToast, tr } = useAurora();
+  const { settings, updateSettings, resetSettings, customizerOpen, setCustomizerOpen, showToast, tr, syncState, syncNow } = useAurora();
   const c = CUSTOMIZER_COPY[settings.language] || CUSTOMIZER_COPY.EN;
   const navModes = NAV_MODE_LABELS[settings.language] || NAV_MODE_LABELS.EN;
   const shapeLabels = SIDENAV_SHAPE_LABELS[settings.language] || SIDENAV_SHAPE_LABELS.EN;
@@ -147,7 +147,7 @@ export function CustomizeDrawer() {
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-6">
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
               <div>
                 <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2.5 flex items-center gap-1.5">
                   <Globe className="w-3.5 h-3.5 text-[var(--aurora-primary)]" /> {c.lang}
@@ -301,6 +301,58 @@ export function CustomizeDrawer() {
                     }`}
                   >
                     {tr('Right → Left', 'Droite → Gauche', 'Der. → Izq.', 'Rechts → Links')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-2.5 flex items-center gap-1.5">
+                  <Database className="w-3.5 h-3.5 text-[var(--aurora-primary)]" />
+                  {tr(
+                    'Database & Offline Sync',
+                    'Base de données & Hors-ligne',
+                    'Base de datos y sin conexión',
+                    'Datenbank & Offline-Sync'
+                  )}
+                </p>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                      {!syncState.isOnline ? (
+                        <WifiOff className="w-3.5 h-3.5 text-amber-500" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                      )}
+                      {syncState.databaseConfigured
+                        ? 'Neon PostgreSQL + LocalStorage'
+                        : tr('LocalStorage (Offline-Ready)', 'LocalStorage (Prêt hors-ligne)', 'LocalStorage (Modo local)', 'LocalStorage (Offline-bereit)')}
+                    </span>
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
+                      {!syncState.isOnline
+                        ? tr('Offline', 'Hors ligne', 'Sin conexión', 'Offline')
+                        : syncState.databaseConfigured
+                        ? tr('Online', 'En ligne', 'En línea', 'Online')
+                        : tr('Local', 'Local', 'Local', 'Lokal')}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                    <span>
+                      {tr('Queued edits:', 'En file d’attente :', 'Pendientes:', 'Warteschlange:')}
+                    </span>
+                    <strong className="tabular-nums text-slate-700 dark:text-slate-200">
+                      {syncState.pendingCount}
+                    </strong>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={syncState.isSyncing}
+                    onClick={() => void syncNow(true)}
+                    className="w-full py-2 px-3 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-95 disabled:opacity-60 transition-opacity"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncState.isSyncing ? 'animate-spin' : ''}`} />
+                    {syncState.isSyncing
+                      ? tr('Syncing...', 'Synchronisation...', 'Sincronizando...', 'Synchronisiere...')
+                      : tr('Sync Now', 'Synchroniser maintenant', 'Sincronizar ahora', 'Jetzt synchronisieren')}
                   </button>
                 </div>
               </div>
