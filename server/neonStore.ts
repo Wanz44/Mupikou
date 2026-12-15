@@ -1,4 +1,5 @@
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
+import type { SessionTokenPayload } from './auth.ts';
 
 export const WORKSPACE_SNAPSHOT_KEYS = [
   'products',
@@ -12,6 +13,9 @@ export const WORKSPACE_SNAPSHOT_KEYS = [
   'invoices',
   'calendarEvents',
   'projects',
+  'payroll',
+  'notifications',
+  'emails',
 ] as const;
 
 export type WorkspaceSnapshotKey = (typeof WORKSPACE_SNAPSHOT_KEYS)[number];
@@ -31,11 +35,22 @@ export interface WorkspaceSyncInput {
   pendingOperations?: PendingSyncOperationPayload[];
 }
 
+interface MemoryWorkspaceRow {
+  workspaceId: string;
+  companyId: string;
+  snapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>>;
+  version: number;
+  updatedAt: string;
+}
+
 const MAX_PAYLOAD_BYTES = 4_500_000;
 const MAX_PENDING_OPS = 200;
 
 let schemaReadyPromise: Promise<void> | null = null;
 let lastInitializedDsn: string | null = null;
+
+// In-memory multi-tenant workspace mirror when DATABASE_URL is not configured
+const memoryWorkspaces = new Map<string, MemoryWorkspaceRow>();
 
 export function getDatabaseUrl(): string {
   return (process.env.DATABASE_URL || '').trim();
@@ -47,10 +62,26 @@ export function isDatabaseConfigured(): boolean {
 }
 
 export function sanitizeWorkspaceId(raw?: unknown): string {
-  if (typeof raw !== 'string') return 'mupikou-main';
+  if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
-  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(trimmed)) return 'mupikou-main';
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(trimmed)) return '';
   return trimmed;
+}
+
+export function resolveAuthorizedWorkspaceId(
+  claims: SessionTokenPayload,
+  requestedWorkspaceId?: unknown
+): { ok: true; workspaceId: string } | { ok: false; status: 403; error: string } {
+  const expectedWorkspaceId = claims.workspaceId || `ws_${claims.companyId}`;
+  const requested = sanitizeWorkspaceId(requestedWorkspaceId);
+  if (requested && requested !== expectedWorkspaceId) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Access denied: workspace does not belong to your company.',
+    };
+  }
+  return { ok: true, workspaceId: expectedWorkspaceId };
 }
 
 export function validateSyncInput(body: unknown): { ok: true; data: WorkspaceSyncInput } | { ok: false; error: string } {
@@ -111,7 +142,7 @@ export function validateSyncInput(body: unknown): { ok: true; data: WorkspaceSyn
   return {
     ok: true,
     data: {
-      workspaceId: sanitizeWorkspaceId(record.workspaceId),
+      workspaceId: sanitizeWorkspaceId(record.workspaceId) || undefined,
       baseVersion,
       snapshot: cleanSnapshot,
       pendingOperations: pendingOps,
@@ -140,21 +171,36 @@ async function ensureNeonSchema(): Promise<NeonQueryFunction<false, false> | nul
     await sql`
       CREATE TABLE IF NOT EXISTS mupikou_workspaces (
         workspace_id TEXT PRIMARY KEY,
+        company_id TEXT NOT NULL,
         snapshot JSONB NOT NULL,
         version BIGINT NOT NULL DEFAULT 1,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `;
     await sql`
+      ALTER TABLE mupikou_workspaces
+      ADD COLUMN IF NOT EXISTS company_id TEXT NOT NULL DEFAULT ''
+    `;
+    await sql`
       CREATE TABLE IF NOT EXISTS mupikou_sync_logs (
         id TEXT PRIMARY KEY,
         workspace_id TEXT NOT NULL,
+        company_id TEXT NOT NULL DEFAULT '',
+        actor_user_id TEXT NOT NULL DEFAULT '',
         entity TEXT NOT NULL,
         action TEXT NOT NULL,
         summary TEXT NOT NULL,
         client_timestamp TEXT NOT NULL,
         synced_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
+    `;
+    await sql`
+      ALTER TABLE mupikou_sync_logs
+      ADD COLUMN IF NOT EXISTS company_id TEXT NOT NULL DEFAULT ''
+    `;
+    await sql`
+      ALTER TABLE mupikou_sync_logs
+      ADD COLUMN IF NOT EXISTS actor_user_id TEXT NOT NULL DEFAULT ''
     `;
   })().catch((err) => {
     schemaReadyPromise = null;
@@ -200,27 +246,50 @@ export async function getHealthStatus() {
   }
 }
 
-export async function pullWorkspaceSnapshot(rawWorkspaceId?: string) {
-  const workspaceId = sanitizeWorkspaceId(rawWorkspaceId);
+export async function pullWorkspaceSnapshot(claims: SessionTokenPayload, requestedWorkspaceId?: string) {
+  const resolved = resolveAuthorizedWorkspaceId(claims, requestedWorkspaceId);
+  if (!resolved.ok) {
+    return { ok: false as const, status: resolved.status, error: resolved.error };
+  }
+
+  const workspaceId = resolved.workspaceId;
   if (!isDatabaseConfigured()) {
+    const mem = memoryWorkspaces.get(workspaceId);
+    if (!mem || mem.companyId !== claims.companyId) {
+      return {
+        ok: true as const,
+        status: 200 as const,
+        configured: false,
+        mode: 'local-only' as const,
+        workspaceId,
+        companyId: claims.companyId,
+        snapshot: null,
+        version: 0,
+        updatedAt: null,
+      };
+    }
     return {
-      ok: true,
+      ok: true as const,
+      status: 200 as const,
       configured: false,
       mode: 'local-only' as const,
       workspaceId,
-      snapshot: null,
-      version: 0,
-      updatedAt: null,
+      companyId: claims.companyId,
+      snapshot: mem.snapshot,
+      version: mem.version,
+      updatedAt: mem.updatedAt,
     };
   }
 
   const sql = await ensureNeonSchema();
   if (!sql) {
     return {
-      ok: true,
+      ok: true as const,
+      status: 200 as const,
       configured: false,
       mode: 'local-only' as const,
       workspaceId,
+      companyId: claims.companyId,
       snapshot: null,
       version: 0,
       updatedAt: null,
@@ -228,18 +297,20 @@ export async function pullWorkspaceSnapshot(rawWorkspaceId?: string) {
   }
 
   const rows = (await sql`
-    SELECT snapshot, version, updated_at
+    SELECT snapshot, version, updated_at, company_id
     FROM mupikou_workspaces
     WHERE workspace_id = ${workspaceId}
     LIMIT 1
-  `) as Array<{ snapshot: Record<string, unknown>; version: string | number; updated_at: string }>;
+  `) as Array<{ snapshot: Record<string, unknown>; version: string | number; updated_at: string; company_id: string }>;
 
   if (rows.length === 0) {
     return {
-      ok: true,
+      ok: true as const,
+      status: 200 as const,
       configured: true,
       mode: 'neon' as const,
       workspaceId,
+      companyId: claims.companyId,
       snapshot: null,
       version: 0,
       updatedAt: null,
@@ -247,30 +318,88 @@ export async function pullWorkspaceSnapshot(rawWorkspaceId?: string) {
   }
 
   const row = rows[0];
+  if (row.company_id && row.company_id !== claims.companyId) {
+    return { ok: false as const, status: 403 as const, error: 'Access denied for this company workspace.' };
+  }
+
   return {
-    ok: true,
+    ok: true as const,
+    status: 200 as const,
     configured: true,
     mode: 'neon' as const,
     workspaceId,
+    companyId: claims.companyId,
     snapshot: row.snapshot,
     version: Number(row.version) || 1,
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
   };
 }
 
-export async function pushWorkspaceSnapshot(input: WorkspaceSyncInput) {
-  const workspaceId = sanitizeWorkspaceId(input.workspaceId);
+export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: WorkspaceSyncInput) {
+  const resolved = resolveAuthorizedWorkspaceId(claims, input.workspaceId);
+  if (!resolved.ok) {
+    return { ok: false as const, status: resolved.status, error: resolved.error };
+  }
+
+  const workspaceId = resolved.workspaceId;
   const ops = input.pendingOperations || [];
   const nowIso = new Date().toISOString();
+  const expectedBase = Math.max(0, input.baseVersion || 0);
 
   if (!isDatabaseConfigured()) {
+    const existing = memoryWorkspaces.get(workspaceId);
+    if (existing) {
+      if (existing.companyId !== claims.companyId) {
+        return { ok: false as const, status: 403 as const, error: 'Access denied for this company workspace.' };
+      }
+      if (existing.version !== expectedBase) {
+        return {
+          ok: false as const,
+          status: 409 as const,
+          conflict: true,
+          error: 'Workspace version conflict detected. Reconcile before pushing.',
+          serverVersion: existing.version,
+          serverUpdatedAt: existing.updatedAt,
+          serverSnapshot: existing.snapshot,
+        };
+      }
+      const nextVersion = existing.version + 1;
+      memoryWorkspaces.set(workspaceId, {
+        workspaceId,
+        companyId: claims.companyId,
+        snapshot: input.snapshot,
+        version: nextVersion,
+        updatedAt: nowIso,
+      });
+      return {
+        ok: true as const,
+        status: 200 as const,
+        configured: false,
+        mode: 'local-only' as const,
+        workspaceId,
+        companyId: claims.companyId,
+        syncedAt: nowIso,
+        version: nextVersion,
+        appliedOperations: ops.length,
+      };
+    }
+
+    memoryWorkspaces.set(workspaceId, {
+      workspaceId,
+      companyId: claims.companyId,
+      snapshot: input.snapshot,
+      version: 1,
+      updatedAt: nowIso,
+    });
     return {
-      ok: true,
+      ok: true as const,
+      status: 200 as const,
       configured: false,
       mode: 'local-only' as const,
       workspaceId,
+      companyId: claims.companyId,
       syncedAt: nowIso,
-      version: Math.max(1, input.baseVersion || 1),
+      version: 1,
       appliedOperations: ops.length,
     };
   }
@@ -278,46 +407,114 @@ export async function pushWorkspaceSnapshot(input: WorkspaceSyncInput) {
   const sql = await ensureNeonSchema();
   if (!sql) {
     return {
-      ok: true,
+      ok: true as const,
+      status: 200 as const,
       configured: false,
       mode: 'local-only' as const,
       workspaceId,
+      companyId: claims.companyId,
       syncedAt: nowIso,
-      version: Math.max(1, input.baseVersion || 1),
+      version: Math.max(1, expectedBase + 1),
       appliedOperations: ops.length,
     };
   }
 
   const snapshotJson = JSON.stringify(input.snapshot);
-  const requestedBase = Math.max(0, input.baseVersion || 0);
 
-  const upserted = (await sql`
-    INSERT INTO mupikou_workspaces (workspace_id, snapshot, version, updated_at)
-    VALUES (${workspaceId}, ${snapshotJson}::jsonb, ${requestedBase + 1}, NOW())
-    ON CONFLICT (workspace_id)
-    DO UPDATE SET
-      snapshot = EXCLUDED.snapshot,
-      version = GREATEST(mupikou_workspaces.version, ${requestedBase}) + 1,
-      updated_at = NOW()
+  // Optimistic concurrency:
+  // 1) Try conditional update matching current version & company_id
+  const updated = (await sql`
+    UPDATE mupikou_workspaces
+    SET snapshot = ${snapshotJson}::jsonb,
+        version = version + 1,
+        updated_at = NOW()
+    WHERE workspace_id = ${workspaceId}
+      AND company_id = ${claims.companyId}
+      AND version = ${expectedBase}
     RETURNING version, updated_at
   `) as Array<{ version: string | number; updated_at: string }>;
 
+  let finalRow = updated[0];
+
+  if (!finalRow) {
+    // 2) Check whether row exists at all (initial insert vs concurrent conflict)
+    const existingRows = (await sql`
+      SELECT company_id, snapshot, version, updated_at
+      FROM mupikou_workspaces
+      WHERE workspace_id = ${workspaceId}
+      LIMIT 1
+    `) as Array<{ company_id: string; snapshot: Record<string, unknown>; version: string | number; updated_at: string }>;
+
+    if (existingRows.length === 0) {
+      const inserted = (await sql`
+        INSERT INTO mupikou_workspaces (workspace_id, company_id, snapshot, version, updated_at)
+        VALUES (${workspaceId}, ${claims.companyId}, ${snapshotJson}::jsonb, 1, NOW())
+        ON CONFLICT (workspace_id) DO NOTHING
+        RETURNING version, updated_at
+      `) as Array<{ version: string | number; updated_at: string }>;
+
+      if (inserted.length > 0) {
+        finalRow = inserted[0];
+      } else {
+        // Race on concurrent initial creation -> return conflict with server row
+        const afterRace = (await sql`
+          SELECT company_id, snapshot, version, updated_at
+          FROM mupikou_workspaces
+          WHERE workspace_id = ${workspaceId}
+          LIMIT 1
+        `) as Array<{ company_id: string; snapshot: Record<string, unknown>; version: string | number; updated_at: string }>;
+        const raced = afterRace[0];
+        if (raced && raced.company_id !== claims.companyId) {
+          return { ok: false as const, status: 403 as const, error: 'Access denied for this company workspace.' };
+        }
+        return {
+          ok: false as const,
+          status: 409 as const,
+          conflict: true,
+          error: 'Workspace version conflict detected. Reconcile before pushing.',
+          serverVersion: Number(raced?.version) || 1,
+          serverUpdatedAt: raced?.updated_at ? new Date(raced.updated_at).toISOString() : nowIso,
+          serverSnapshot: raced?.snapshot || null,
+        };
+      }
+    } else {
+      const existing = existingRows[0];
+      if (existing.company_id && existing.company_id !== claims.companyId) {
+        return { ok: false as const, status: 403 as const, error: 'Access denied for this company workspace.' };
+      }
+      return {
+        ok: false as const,
+        status: 409 as const,
+        conflict: true,
+        error: 'Workspace version conflict detected. Reconcile before pushing.',
+        serverVersion: Number(existing.version) || 1,
+        serverUpdatedAt: existing.updated_at ? new Date(existing.updated_at).toISOString() : nowIso,
+        serverSnapshot: existing.snapshot,
+      };
+    }
+  }
+
   for (const op of ops) {
     await sql`
-      INSERT INTO mupikou_sync_logs (id, workspace_id, entity, action, summary, client_timestamp)
-      VALUES (${op.id}, ${workspaceId}, ${op.entity}, ${op.action}, ${op.summary}, ${op.timestamp})
+      INSERT INTO mupikou_sync_logs (id, workspace_id, company_id, actor_user_id, entity, action, summary, client_timestamp)
+      VALUES (${op.id}, ${workspaceId}, ${claims.companyId}, ${claims.sub}, ${op.entity}, ${op.action}, ${op.summary}, ${op.timestamp})
       ON CONFLICT (id) DO NOTHING
     `;
   }
 
-  const row = upserted[0];
   return {
-    ok: true,
+    ok: true as const,
+    status: 200 as const,
     configured: true,
     mode: 'neon' as const,
     workspaceId,
-    syncedAt: row?.updated_at ? new Date(row.updated_at).toISOString() : nowIso,
-    version: Number(row?.version) || requestedBase + 1,
+    companyId: claims.companyId,
+    syncedAt: finalRow?.updated_at ? new Date(finalRow.updated_at).toISOString() : nowIso,
+    version: Number(finalRow?.version) || expectedBase + 1,
     appliedOperations: ops.length,
   };
+}
+
+export function clearMemoryWorkspacesForTests(): void {
+  memoryWorkspaces.clear();
 }

@@ -202,10 +202,10 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
     const safeQty = Math.max(1, Math.min(qty, Math.max(1, prod.stock || qty)));
 
     addOrder({
-      id: `#AUR-${Math.floor(4822 + Math.random() * 100)}`,
+      id: `#MPK-${Math.floor(4822 + Math.random() * 100)}`,
       customer: custName.trim(),
       email: custEmail.trim(),
-      date: tr('Dec 13, 2026', '13 déc. 2026', '13 dic. 2026', '13. Dez. 2026'),
+      date: new Date().toLocaleDateString(undefined, { month: 'short', day: '2-digit', year: 'numeric' }),
       items: safeQty,
       total: prod.price * safeQty,
       payment: 'Paid',

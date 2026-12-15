@@ -1,5 +1,5 @@
 {
-  "name": "Aurora",
+  "name": "Mupikou",
   "description": "Enterprise management platform featuring E-commerce, Project, CRM, Analytics, HRM, Time Tracker, Hiring, Kanban, Invoice, Email, Chat, and Workspace apps.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

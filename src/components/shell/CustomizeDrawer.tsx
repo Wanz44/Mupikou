@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, RotateCcw, Sun, Moon, Settings, Globe, Database, RefreshCw, WifiOff, CheckCircle2 } from 'lucide-react';
+import { X, RotateCcw, Sun, Moon, Settings, Globe, Database, RefreshCw, WifiOff, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { useAurora, type NavMenuType, type SidenavShape, type ThemePreset } from '../../context/AuroraContext';
 
 const PRESETS: { id: ThemePreset; label: string; color: string }[] = [
@@ -90,7 +90,20 @@ const PRESET_NAMES: Record<string, Record<ThemePreset, string>> = {
 };
 
 export function CustomizeDrawer() {
-  const { settings, updateSettings, resetSettings, customizerOpen, setCustomizerOpen, showToast, tr, syncState, syncNow } = useAurora();
+  const {
+    settings,
+    updateSettings,
+    resetSettings,
+    customizerOpen,
+    setCustomizerOpen,
+    showToast,
+    tr,
+    syncState,
+    syncNow,
+    authUser,
+    isAuthenticated,
+    navigate,
+  } = useAurora();
   const c = CUSTOMIZER_COPY[settings.language] || CUSTOMIZER_COPY.EN;
   const navModes = NAV_MODE_LABELS[settings.language] || NAV_MODE_LABELS.EN;
   const shapeLabels = SIDENAV_SHAPE_LABELS[settings.language] || SIDENAV_SHAPE_LABELS.EN;
@@ -337,12 +350,35 @@ export function CustomizeDrawer() {
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
                     <span>
+                      {tr('Company Workspace:', 'Espace entreprise :', 'Empresa:', 'Unternehmen:')}
+                    </span>
+                    <strong className="text-slate-700 dark:text-slate-200 truncate max-w-[140px]">
+                      {isAuthenticated && authUser
+                        ? authUser.companyName
+                        : tr('Local Preview', 'Aperçu local', 'Vista local', 'Lokale Vorschau')}
+                    </strong>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                    <span>
                       {tr('Queued edits:', 'En file d’attente :', 'Pendientes:', 'Warteschlange:')}
                     </span>
                     <strong className="tabular-nums text-slate-700 dark:text-slate-200">
                       {syncState.pendingCount}
                     </strong>
                   </div>
+                  {!isAuthenticated && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomizerOpen(false);
+                        navigate('/authentication/default/jwt/login');
+                      }}
+                      className="w-full py-2 px-3 rounded-lg border border-[var(--aurora-primary)] text-[var(--aurora-primary)] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[var(--aurora-primary-soft)] transition-colors"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {tr('Sign in to Sync', 'Connexion pour synchroniser', 'Iniciar sesión para sincronizar', 'Anmelden zum Sync')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={syncState.isSyncing}

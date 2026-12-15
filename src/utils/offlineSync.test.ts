@@ -4,7 +4,9 @@ import {
   DEFAULT_SYNC_META,
   deriveSyncStatusKind,
   enqueueSyncOperation,
+  mergeConflictingSnapshots,
   reconcileWorkspaceState,
+  removeAckedOperations,
   safeReadJson,
   safeWriteJson,
   type PendingSyncOp,
@@ -24,6 +26,9 @@ function makeSnapshot(seed: string): WorkspaceSnapshot {
     invoices: [],
     calendarEvents: [],
     projects: [],
+    payroll: [{ id: `PAY-${seed}`, status: 'Pending' }],
+    notifications: [{ id: `N-${seed}`, unread: true }],
+    emails: [{ id: `EM-${seed}`, subject: 'Update' }],
   };
 }
 
@@ -49,9 +54,30 @@ test('enqueueSyncOperation appends entries and caps queue size', () => {
   );
 });
 
-test('reconcileWorkspaceState prioritizes local mutations when offline queue is non-empty', () => {
+test('removeAckedOperations deletes only sent operations and preserves concurrent in-flight edits', () => {
+  const queue: PendingSyncOp[] = [
+    { id: 'op-1', entity: 'products', action: 'a', summary: 's1', timestamp: 't1' },
+    { id: 'op-2', entity: 'orders', action: 'b', summary: 's2', timestamp: 't2' },
+    { id: 'op-3', entity: 'payroll', action: 'c', summary: 's3', timestamp: 't3' },
+  ];
+  const acked = new Set(['op-1', 'op-2']);
+  const remaining = removeAckedOperations(queue, acked);
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].id, 'op-3');
+});
+
+test('mergeConflictingSnapshots preserves local edits while incorporating concurrent remote additions', () => {
+  const local = makeSnapshot('local-1');
+  const remote = makeSnapshot('remote-2');
+  const merged = mergeConflictingSnapshots(local, remote);
+  assert.equal(merged.products.length, 2);
+  assert.equal(merged.payroll.length, 2);
+  assert.equal(merged.emails.length, 2);
+});
+
+test('reconcileWorkspaceState merges concurrent remote items while preserving unsent local edits', () => {
   const local = makeSnapshot('local-edited');
-  const remote = makeSnapshot('remote-older');
+  const remote = makeSnapshot('remote-newer');
   const pendingQueue: PendingSyncOp[] = [
     {
       id: 'op-1',
@@ -72,7 +98,7 @@ test('reconcileWorkspaceState prioritizes local mutations when offline queue is 
 
   assert.equal(result.source, 'local');
   assert.equal(result.shouldPush, true);
-  assert.deepEqual(result.merged.products, local.products);
+  assert.equal(result.merged.products.length, 2);
 });
 
 test('reconcileWorkspaceState hydrates newer remote Neon state when queue is empty', () => {
@@ -90,6 +116,7 @@ test('reconcileWorkspaceState hydrates newer remote Neon state when queue is emp
   assert.equal(result.source, 'remote');
   assert.equal(result.shouldPush, false);
   assert.deepEqual(result.merged.products, remote.products);
+  assert.deepEqual(result.merged.payroll, remote.payroll);
 });
 
 test('reconcileWorkspaceState pushes initial local seed when remote has no snapshot yet', () => {

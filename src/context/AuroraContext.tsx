@@ -34,7 +34,9 @@ import {
   SYNC_QUEUE_KEY,
   deriveSyncStatusKind,
   enqueueSyncOperation,
+  mergeConflictingSnapshots,
   reconcileWorkspaceState,
+  removeAckedOperations,
   safeReadJson,
   safeWriteJson,
   type PendingSyncOp,
@@ -109,6 +111,21 @@ interface StockAdjustOptions {
   incrementSold?: number;
 }
 
+export interface AuthUserInfo {
+  id: string;
+  email: string;
+  name: string;
+  companyId: string;
+  companyName: string;
+  workspaceId: string;
+  role: 'owner' | 'member';
+}
+
+interface AuthActionResult {
+  ok: boolean;
+  error?: string;
+}
+
 interface AuroraContextValue {
   currentPath: string;
   navigate: (path: string) => void;
@@ -119,6 +136,17 @@ interface AuroraContextValue {
   setCustomizerOpen: (v: boolean) => void;
   searchOpen: boolean;
   setSearchOpen: (v: boolean) => void;
+  authUser: AuthUserInfo | null;
+  isAuthenticated: boolean;
+  registerCompany: (input: {
+    name: string;
+    companyName: string;
+    email: string;
+    password: string;
+  }) => Promise<AuthActionResult>;
+  loginCompany: (input: { email: string; password: string }) => Promise<AuthActionResult>;
+  changePassword: (newPassword: string) => Promise<AuthActionResult>;
+  logoutCompany: () => void;
   products: ProductItem[];
   addProduct: (p: Omit<ProductItem, 'id'>) => void;
   stockMovements: StockMovement[];
@@ -267,9 +295,13 @@ function parseInitialPath(): string {
   return path;
 }
 
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
 function parseInitialSettings(): ThemeSettings {
   try {
-    const saved = localStorage.getItem('aurora_theme_settings');
+    const saved =
+      localStorage.getItem('mupikou_theme_settings') ||
+      localStorage.getItem('aurora_theme_settings');
     const base = saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : { ...DEFAULT_SETTINGS };
     const params = new URLSearchParams(window.location.search);
     const navType = params.get('navigationMenuType') as NavMenuType | null;
@@ -286,20 +318,26 @@ function parseInitialSettings(): ThemeSettings {
   }
 }
 
-function loadStored<T>(key: string, fallback: T): T {
+function loadStoredWithFallback<T>(key: string, legacyKey: string | null, fallback: T): T {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = localStorage.getItem(key) ?? (legacyKey ? localStorage.getItem(legacyKey) : null);
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
   }
 }
 
+function formatDynamicDate(d = new Date()): string {
+  const mon = SHORT_MONTHS[d.getMonth()] || 'Jan';
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${mon} ${day}, ${d.getFullYear()}`;
+}
+
 function formatNowTimestamp(): string {
   const d = new Date();
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
-  return `Dec ${String(d.getDate()).padStart(2, '0')}, 2026 · ${hh}:${mm}`;
+  return `${formatDynamicDate(d)} · ${hh}:${mm}`;
 }
 
 export function AuroraProvider({ children }: { children: React.ReactNode }) {
@@ -307,30 +345,54 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<ThemeSettings>(parseInitialSettings);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthUserInfo | null>(null);
+  const authTokenRef = React.useRef<string | null>(null);
 
-  const [products, setProducts] = useState<ProductItem[]>(() => loadStored('aurora_products', INITIAL_PRODUCTS));
+  const [products, setProducts] = useState<ProductItem[]>(() =>
+    loadStoredWithFallback('mupikou_products', 'aurora_products', INITIAL_PRODUCTS)
+  );
   const [stockMovements, setStockMovements] = useState<StockMovement[]>(() =>
-    loadStored('aurora_stock_movements', INITIAL_STOCK_MOVEMENTS)
+    loadStoredWithFallback('mupikou_stock_movements', 'aurora_stock_movements', INITIAL_STOCK_MOVEMENTS)
   );
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(() =>
-    loadStored('aurora_purchase_orders', INITIAL_PURCHASE_ORDERS)
+    loadStoredWithFallback('mupikou_purchase_orders', 'aurora_purchase_orders', INITIAL_PURCHASE_ORDERS)
   );
-  const [orders, setOrders] = useState<OrderRecord[]>(() => loadStored('aurora_orders', INITIAL_ORDERS));
-  const [deals, setDeals] = useState<DealItem[]>(() => loadStored('aurora_deals', INITIAL_DEALS));
-  const [kanbanTasks, setKanbanTasks] = useState<KanbanTask[]>(() => loadStored('aurora_kanban', INITIAL_KANBAN_TASKS));
+  const [orders, setOrders] = useState<OrderRecord[]>(() =>
+    loadStoredWithFallback('mupikou_orders', 'aurora_orders', INITIAL_ORDERS)
+  );
+  const [deals, setDeals] = useState<DealItem[]>(() =>
+    loadStoredWithFallback('mupikou_deals', 'aurora_deals', INITIAL_DEALS)
+  );
+  const [kanbanTasks, setKanbanTasks] = useState<KanbanTask[]>(() =>
+    loadStoredWithFallback('mupikou_kanban', 'aurora_kanban', INITIAL_KANBAN_TASKS)
+  );
   const [cart, setCart] = useState<CartItem[]>(() =>
-    loadStored('aurora_cart', [
+    loadStoredWithFallback('mupikou_cart', 'aurora_cart', [
       { productId: '1', name: 'Shanty Cotton Seat', price: 981, quantity: 1, image: INITIAL_PRODUCTS[0].image, variant: 'Charcoal / Steel' },
       { productId: '3', name: 'Rustic Rubber Chair', price: 609, quantity: 1, image: INITIAL_PRODUCTS[2].image, variant: 'Mustard Ochre' },
     ])
   );
-  const [wishlist, setWishlist] = useState<string[]>(() => loadStored('aurora_wishlist', ['1', '2', '10']));
-  const [notifications, setNotifications] = useState(INITIAL_NOTIFICATIONS);
-  const [emails, setEmails] = useState(INITIAL_EMAILS);
-  const [payroll, setPayroll] = useState<PayrollRecord[]>(INITIAL_PAYROLL);
-  const [invoices, setInvoices] = useState<InvoiceRecord[]>(() => loadStored('aurora_invoices', INITIAL_INVOICES));
-  const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>(() => loadStored('aurora_events', INITIAL_EVENTS));
-  const [projects, setProjects] = useState<ProjectRecord[]>(() => loadStored('aurora_projects', INITIAL_PROJECTS));
+  const [wishlist, setWishlist] = useState<string[]>(() =>
+    loadStoredWithFallback('mupikou_wishlist', 'aurora_wishlist', ['1', '2', '10'])
+  );
+  const [notifications, setNotifications] = useState(() =>
+    loadStoredWithFallback('mupikou_notifications', null, INITIAL_NOTIFICATIONS)
+  );
+  const [emails, setEmails] = useState(() =>
+    loadStoredWithFallback('mupikou_emails', null, INITIAL_EMAILS)
+  );
+  const [payroll, setPayroll] = useState<PayrollRecord[]>(() =>
+    loadStoredWithFallback('mupikou_payroll', null, INITIAL_PAYROLL)
+  );
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>(() =>
+    loadStoredWithFallback('mupikou_invoices', 'aurora_invoices', INITIAL_INVOICES)
+  );
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>(() =>
+    loadStoredWithFallback('mupikou_events', 'aurora_events', INITIAL_EVENTS)
+  );
+  const [projects, setProjects] = useState<ProjectRecord[]>(() =>
+    loadStoredWithFallback('mupikou_projects', 'aurora_projects', INITIAL_PROJECTS)
+  );
 
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerSeconds, setTimerSeconds] = useState(4932);
@@ -389,7 +451,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     root.setAttribute('data-preset', settings.themePreset);
     root.setAttribute('dir', settings.rtl ? 'rtl' : 'ltr');
     try {
-      localStorage.setItem('aurora_theme_settings', JSON.stringify(settings));
+      localStorage.setItem('mupikou_theme_settings', JSON.stringify(settings));
     } catch {
       // ignore storage quota errors
     }
@@ -397,17 +459,20 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     try {
-      localStorage.setItem('aurora_products', JSON.stringify(products));
-      localStorage.setItem('aurora_stock_movements', JSON.stringify(stockMovements));
-      localStorage.setItem('aurora_purchase_orders', JSON.stringify(purchaseOrders));
-      localStorage.setItem('aurora_orders', JSON.stringify(orders));
-      localStorage.setItem('aurora_deals', JSON.stringify(deals));
-      localStorage.setItem('aurora_kanban', JSON.stringify(kanbanTasks));
-      localStorage.setItem('aurora_cart', JSON.stringify(cart));
-      localStorage.setItem('aurora_wishlist', JSON.stringify(wishlist));
-      localStorage.setItem('aurora_invoices', JSON.stringify(invoices));
-      localStorage.setItem('aurora_events', JSON.stringify(calendarEvents));
-      localStorage.setItem('aurora_projects', JSON.stringify(projects));
+      localStorage.setItem('mupikou_products', JSON.stringify(products));
+      localStorage.setItem('mupikou_stock_movements', JSON.stringify(stockMovements));
+      localStorage.setItem('mupikou_purchase_orders', JSON.stringify(purchaseOrders));
+      localStorage.setItem('mupikou_orders', JSON.stringify(orders));
+      localStorage.setItem('mupikou_deals', JSON.stringify(deals));
+      localStorage.setItem('mupikou_kanban', JSON.stringify(kanbanTasks));
+      localStorage.setItem('mupikou_cart', JSON.stringify(cart));
+      localStorage.setItem('mupikou_wishlist', JSON.stringify(wishlist));
+      localStorage.setItem('mupikou_invoices', JSON.stringify(invoices));
+      localStorage.setItem('mupikou_events', JSON.stringify(calendarEvents));
+      localStorage.setItem('mupikou_projects', JSON.stringify(projects));
+      localStorage.setItem('mupikou_payroll', JSON.stringify(payroll));
+      localStorage.setItem('mupikou_notifications', JSON.stringify(notifications));
+      localStorage.setItem('mupikou_emails', JSON.stringify(emails));
     } catch {
       // ignore storage quota errors
     }
@@ -423,6 +488,9 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     invoices,
     calendarEvents,
     projects,
+    payroll,
+    notifications,
+    emails,
   ]);
 
   useEffect(() => {
@@ -448,6 +516,9 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       invoices,
       calendarEvents,
       projects,
+      payroll,
+      notifications,
+      emails,
     }),
     [
       products,
@@ -461,6 +532,9 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       invoices,
       calendarEvents,
       projects,
+      payroll,
+      notifications,
+      emails,
     ]
   );
 
@@ -476,13 +550,37 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     if (Array.isArray(remote.invoices)) setInvoices(remote.invoices as InvoiceRecord[]);
     if (Array.isArray(remote.calendarEvents)) setCalendarEvents(remote.calendarEvents as CalendarEventItem[]);
     if (Array.isArray(remote.projects)) setProjects(remote.projects as ProjectRecord[]);
+    if (Array.isArray(remote.payroll)) setPayroll(remote.payroll as PayrollRecord[]);
+    if (Array.isArray(remote.notifications)) setNotifications(remote.notifications as typeof INITIAL_NOTIFICATIONS);
+    if (Array.isArray(remote.emails)) setEmails(remote.emails as typeof INITIAL_EMAILS);
   }, []);
 
   const syncInFlightRef = React.useRef(false);
-  const initialPullDoneRef = React.useRef(false);
+  const initialHealthDoneRef = React.useRef(false);
+  const pendingQueueRef = React.useRef<PendingSyncOp[]>(pendingQueue);
+  pendingQueueRef.current = pendingQueue;
 
-  const syncNow = useCallback(
-    async (manual = false) => {
+  const refreshHealthStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/health');
+      if (!res.ok) return;
+      const health = (await res.json()) as {
+        databaseConfigured?: boolean;
+        provider?: 'neon-postgres' | 'local-storage';
+      };
+      setSyncMeta((prev) => ({
+        ...prev,
+        databaseConfigured: Boolean(health.databaseConfigured),
+        provider: health.databaseConfigured ? 'neon-postgres' : 'local-storage',
+      }));
+    } catch {
+      // Offline or unreachable
+    }
+  }, []);
+
+  const performSync = useCallback(
+    async (options?: { manual?: boolean; tokenOverride?: string; workspaceIdOverride?: string }) => {
+      const manual = Boolean(options?.manual);
       if (syncInFlightRef.current) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setIsOnline(false);
@@ -499,11 +597,50 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      const activeToken = options?.tokenOverride || authTokenRef.current;
+      const activeWorkspaceId = options?.workspaceIdOverride || syncMeta.workspaceId;
+
+      if (!activeToken) {
+        await refreshHealthStatus();
+        if (manual) {
+          showToast(
+            tr(
+              'Changes saved locally. Sign in to your company workspace to sync with the cloud.',
+              'Modifications enregistrées localement. Connectez-vous à votre espace entreprise pour synchroniser.',
+              'Cambios guardados localmente. Inicia sesión para sincronizar.',
+              'Lokal gespeichert. Zum Synchronisieren im Unternehmensbereich anmelden.'
+            )
+          );
+        }
+        return;
+      }
+
       syncInFlightRef.current = true;
       setIsSyncing(true);
       try {
-        const pullRes = await fetch(`/api/sync?workspaceId=${encodeURIComponent(syncMeta.workspaceId)}`);
+        const authHeaders: Record<string, string> = {
+          Authorization: `Bearer ${activeToken}`,
+        };
+        const pullRes = await fetch(`/api/sync?workspaceId=${encodeURIComponent(activeWorkspaceId)}`, {
+          headers: authHeaders,
+        });
+        if (pullRes.status === 401) {
+          authTokenRef.current = null;
+          setAuthUser(null);
+          if (manual) {
+            showToast(
+              tr(
+                'Session expired. Please sign in again.',
+                'Session expirée. Veuillez vous reconnecter.',
+                'Sesión expirada. Inicia sesión de nuevo.',
+                'Sitzung abgelaufen. Bitte erneut anmelden.'
+              )
+            );
+          }
+          return;
+        }
         if (!pullRes.ok) throw new Error(`Sync fetch status ${pullRes.status}`);
+
         const pullData = (await pullRes.json()) as {
           ok: boolean;
           configured: boolean;
@@ -514,10 +651,11 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         };
 
         const localSnapshot = buildSnapshot();
+        const currentQueue = pendingQueueRef.current;
         const reconciled = reconcileWorkspaceState({
           local: localSnapshot,
           remote: pullData.snapshot,
-          pendingQueue,
+          pendingQueue: currentQueue,
           localVersion: syncMeta.version,
           remoteVersion: pullData.version || 0,
         });
@@ -526,6 +664,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           applyRemoteSnapshot(reconciled.merged);
           setSyncMeta((prev) => ({
             ...prev,
+            workspaceId: activeWorkspaceId,
             version: pullData.version || prev.version,
             lastSyncedAt: pullData.updatedAt || new Date().toISOString(),
             databaseConfigured: Boolean(pullData.configured),
@@ -534,30 +673,10 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           if (manual) {
             showToast(
               tr(
-                'Workspace synchronized from Neon PostgreSQL.',
-                'Espace synchronisé depuis Neon PostgreSQL.',
-                'Sincronizado desde Neon PostgreSQL.',
-                'Aus Neon PostgreSQL synchronisiert.'
-              )
-            );
-          }
-          return;
-        }
-
-        if (!pullData.configured) {
-          setSyncMeta((prev) => ({
-            ...prev,
-            databaseConfigured: false,
-            provider: 'local-storage',
-            lastSyncedAt: new Date().toISOString(),
-          }));
-          if (manual) {
-            showToast(
-              tr(
-                'Saved locally in localStorage (add DATABASE_URL to enable Neon PostgreSQL cloud sync).',
-                'Sauvegardé localement dans localStorage (ajoutez DATABASE_URL pour activer Neon PostgreSQL).',
-                'Guardado localmente en localStorage (añade DATABASE_URL para Neon PostgreSQL).',
-                'Lokal im localStorage gespeichert (DATABASE_URL für Neon PostgreSQL hinzufügen).'
+                'Workspace synchronized from cloud.',
+                'Espace synchronisé depuis le cloud.',
+                'Espacio sincronizado desde la nube.',
+                'Arbeitsbereich aus der Cloud synchronisiert.'
               )
             );
           }
@@ -565,16 +684,50 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (reconciled.shouldPush || manual) {
-          const pushRes = await fetch('/api/sync', {
+          const batchOps = [...currentQueue];
+          const ackedIds = new Set(batchOps.map((op) => op.id));
+          let baseVersion = Math.max(syncMeta.version, pullData.version || 0);
+          let payloadSnapshot = reconciled.merged;
+
+          let pushRes = await fetch('/api/sync', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...authHeaders,
+            },
             body: JSON.stringify({
-              workspaceId: syncMeta.workspaceId,
-              baseVersion: Math.max(syncMeta.version, pullData.version || 0),
-              snapshot: reconciled.merged,
-              pendingOperations: pendingQueue,
+              workspaceId: activeWorkspaceId,
+              baseVersion,
+              snapshot: payloadSnapshot,
+              pendingOperations: batchOps,
             }),
           });
+
+          if (pushRes.status === 409) {
+            const conflictData = (await pushRes.json()) as {
+              serverVersion?: number;
+              serverSnapshot?: Partial<WorkspaceSnapshot> | null;
+            };
+            const mergedSnapshot = mergeConflictingSnapshots(payloadSnapshot, conflictData.serverSnapshot);
+            applyRemoteSnapshot(mergedSnapshot);
+            payloadSnapshot = mergedSnapshot;
+            baseVersion = conflictData.serverVersion || baseVersion;
+
+            pushRes = await fetch('/api/sync', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...authHeaders,
+              },
+              body: JSON.stringify({
+                workspaceId: activeWorkspaceId,
+                baseVersion,
+                snapshot: payloadSnapshot,
+                pendingOperations: batchOps,
+              }),
+            });
+          }
+
           if (!pushRes.ok) throw new Error(`Sync push status ${pushRes.status}`);
           const pushData = (await pushRes.json()) as {
             ok: boolean;
@@ -582,27 +735,39 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
             syncedAt: string;
             version: number;
           };
-          setPendingQueue([]);
+
+          // Only remove operations that were actually included in this acknowledged batch
+          setPendingQueue((prev) => removeAckedOperations(prev, ackedIds));
           setSyncMeta((prev) => ({
             ...prev,
-            version: pushData.version || prev.version + 1,
+            workspaceId: activeWorkspaceId,
+            version: pushData.version || baseVersion + 1,
             lastSyncedAt: pushData.syncedAt || new Date().toISOString(),
             databaseConfigured: Boolean(pushData.configured),
             provider: pushData.configured ? 'neon-postgres' : 'local-storage',
           }));
+
           if (manual) {
             showToast(
-              tr(
-                'Synced with Neon PostgreSQL & localStorage.',
-                'Synchronisé avec Neon PostgreSQL et localStorage.',
-                'Sincronizado con Neon PostgreSQL y localStorage.',
-                'Mit Neon PostgreSQL und localStorage synchronisiert.'
-              )
+              pushData.configured
+                ? tr(
+                    'Synced with Neon PostgreSQL & localStorage.',
+                    'Synchronisé avec Neon PostgreSQL et localStorage.',
+                    'Sincronizado con Neon PostgreSQL y localStorage.',
+                    'Mit Neon PostgreSQL und localStorage synchronisiert.'
+                  )
+                : tr(
+                    'Saved locally & synced to session workspace.',
+                    'Sauvegardé en local et synchronisé sur l’espace.',
+                    'Guardado localmente y sincronizado.',
+                    'Lokal gespeichert und mit Sitzung synchronisiert.'
+                  )
             );
           }
         } else {
           setSyncMeta((prev) => ({
             ...prev,
+            workspaceId: activeWorkspaceId,
             databaseConfigured: Boolean(pullData.configured),
             provider: pullData.configured ? 'neon-postgres' : 'local-storage',
             lastSyncedAt: prev.lastSyncedAt || pullData.updatedAt || new Date().toISOString(),
@@ -610,10 +775,10 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           if (manual) {
             showToast(
               tr(
-                'Already up to date with Neon PostgreSQL.',
-                'Déjà à jour avec Neon PostgreSQL.',
-                'Ya actualizado con Neon PostgreSQL.',
-                'Bereits aktuell mit Neon PostgreSQL.'
+                'Already up to date.',
+                'Déjà à jour.',
+                'Ya actualizado.',
+                'Bereits aktuell.'
               )
             );
           }
@@ -625,13 +790,118 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         setIsSyncing(false);
       }
     },
-    [applyRemoteSnapshot, buildSnapshot, pendingQueue, showToast, syncMeta.version, syncMeta.workspaceId, tr]
+    [applyRemoteSnapshot, buildSnapshot, refreshHealthStatus, showToast, syncMeta.version, syncMeta.workspaceId, tr]
   );
+
+  const syncNow = useCallback(
+    async (manual = false) => {
+      await performSync({ manual });
+    },
+    [performSync]
+  );
+
+  const registerCompany = useCallback(
+    async (input: { name: string; companyName: string; email: string; password: string }): Promise<AuthActionResult> => {
+      try {
+        const res = await fetch('/api/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'register', ...input }),
+        });
+        const data = (await res.json()) as { ok: boolean; token?: string; user?: AuthUserInfo; error?: string };
+        if (!res.ok || !data.ok || !data.token || !data.user) {
+          return { ok: false, error: data.error || 'Registration failed.' };
+        }
+        authTokenRef.current = data.token;
+        setAuthUser(data.user);
+        setSyncMeta((prev) => ({
+          ...prev,
+          workspaceId: data.user!.workspaceId,
+          version: 0,
+        }));
+        void performSync({
+          manual: false,
+          tokenOverride: data.token,
+          workspaceIdOverride: data.user.workspaceId,
+        });
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error during registration.' };
+      }
+    },
+    [performSync]
+  );
+
+  const loginCompany = useCallback(
+    async (input: { email: string; password: string }): Promise<AuthActionResult> => {
+      try {
+        const res = await fetch('/api/auth', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'login', ...input }),
+        });
+        const data = (await res.json()) as { ok: boolean; token?: string; user?: AuthUserInfo; error?: string };
+        if (!res.ok || !data.ok || !data.token || !data.user) {
+          return { ok: false, error: data.error || 'Invalid credentials.' };
+        }
+        authTokenRef.current = data.token;
+        setAuthUser(data.user);
+        setSyncMeta((prev) => ({
+          ...prev,
+          workspaceId: data.user!.workspaceId,
+          version: 0,
+        }));
+        void performSync({
+          manual: false,
+          tokenOverride: data.token,
+          workspaceIdOverride: data.user.workspaceId,
+        });
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error during sign in.' };
+      }
+    },
+    [performSync]
+  );
+
+  const changePassword = useCallback(async (newPassword: string): Promise<AuthActionResult> => {
+    const token = authTokenRef.current;
+    if (!token) {
+      return { ok: false, error: 'Please sign in before changing your password.' };
+    }
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ action: 'change_password', password: newPassword }),
+      });
+      const data = (await res.json()) as { ok: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || 'Unable to update password.' };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Network error while updating password.' };
+    }
+  }, []);
+
+  const logoutCompany = useCallback(() => {
+    authTokenRef.current = null;
+    setAuthUser(null);
+    setSyncMeta((prev) => ({
+      ...prev,
+      workspaceId: DEFAULT_SYNC_META.workspaceId,
+      version: 0,
+    }));
+  }, []);
 
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      void syncNow(false);
+      void performSync({ manual: false });
     };
     const handleOffline = () => {
       setIsOnline(false);
@@ -642,21 +912,21 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [syncNow]);
+  }, [performSync]);
 
   useEffect(() => {
-    if (initialPullDoneRef.current) return;
-    initialPullDoneRef.current = true;
-    void syncNow(false);
-  }, [syncNow]);
+    if (initialHealthDoneRef.current) return;
+    initialHealthDoneRef.current = true;
+    void refreshHealthStatus();
+  }, [refreshHealthStatus]);
 
   useEffect(() => {
-    if (!isOnline || pendingQueue.length === 0 || !syncMeta.databaseConfigured) return;
+    if (!isOnline || pendingQueue.length === 0 || !authUser) return;
     const timer = setTimeout(() => {
-      void syncNow(false);
+      void performSync({ manual: false });
     }, 900);
     return () => clearTimeout(timer);
-  }, [isOnline, pendingQueue.length, syncMeta.databaseConfigured, syncNow]);
+  }, [authUser, isOnline, pendingQueue.length, performSync]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -829,10 +1099,11 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       items: PurchaseOrderItem[];
     }): PurchaseOrder => {
       const totalCost = poInput.items.reduce((sum, item) => sum + item.quantity * item.unitCost, 0);
+      const now = new Date();
       const po: PurchaseOrder = {
-        id: `PO-2026-${Math.floor(100 + Math.random() * 899)}`,
+        id: `PO-${now.getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
         supplier: poInput.supplier,
-        createdDate: 'Dec 13, 2026',
+        createdDate: formatDynamicDate(now),
         expectedDate: poInput.expectedDate,
         warehouse: poInput.warehouse,
         status: 'Ordered',
@@ -1079,41 +1350,62 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
 
   const markAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
-  }, []);
+    queueSyncOp('notifications', 'mark_all_read', 'all');
+  }, [queueSyncOp]);
 
-  const markNotificationRead = useCallback((id: string) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, unread: false } : n)));
-  }, []);
+  const markNotificationRead = useCallback(
+    (id: string) => {
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, unread: false } : n)));
+      queueSyncOp('notifications', 'mark_read', id);
+    },
+    [queueSyncOp]
+  );
 
-  const toggleStarEmail = useCallback((id: string) => {
-    setEmails((prev) => prev.map((e) => (e.id === id ? { ...e, starred: !e.starred } : e)));
-  }, []);
+  const toggleStarEmail = useCallback(
+    (id: string) => {
+      setEmails((prev) => prev.map((e) => (e.id === id ? { ...e, starred: !e.starred } : e)));
+      queueSyncOp('emails', 'toggle_star', id);
+    },
+    [queueSyncOp]
+  );
 
-  const markEmailRead = useCallback((id: string) => {
-    setEmails((prev) => prev.map((e) => (e.id === id ? { ...e, unread: false } : e)));
-  }, []);
+  const markEmailRead = useCallback(
+    (id: string) => {
+      setEmails((prev) => prev.map((e) => (e.id === id ? { ...e, unread: false } : e)));
+      queueSyncOp('emails', 'mark_read', id);
+    },
+    [queueSyncOp]
+  );
 
-  const sendEmail = useCallback((to: string, subject: string, body: string) => {
-    setEmails((prev) => [
-      {
-        id: `EM-${Date.now()}`,
-        from: `To: ${to}`,
-        email: to,
-        subject,
-        preview: body.slice(0, 80),
-        body,
-        time: 'Just now',
-        folder: 'sent' as const,
-        unread: false,
-        starred: false,
-      },
-      ...prev,
-    ]);
-  }, []);
+  const sendEmail = useCallback(
+    (to: string, subject: string, body: string) => {
+      setEmails((prev) => [
+        {
+          id: `EM-${Date.now()}`,
+          from: `To: ${to}`,
+          email: to,
+          subject,
+          preview: body.slice(0, 80),
+          body,
+          time: 'Just now',
+          folder: 'sent' as const,
+          unread: false,
+          starred: false,
+        },
+        ...prev,
+      ]);
+      queueSyncOp('emails', 'send_email', to);
+    },
+    [queueSyncOp]
+  );
 
-  const updatePayrollStatus = useCallback((id: string, status: PayrollRecord['status']) => {
-    setPayroll((prev) => prev.map((p) => (p.id === id ? { ...p, status } : p)));
-  }, []);
+  const updatePayrollStatus = useCallback(
+    (id: string, status: PayrollRecord['status']) => {
+      setPayroll((prev) => prev.map((p) => (p.id === id ? { ...p, status } : p)));
+      queueSyncOp('payroll', 'update_payroll', `${id} -> ${status}`);
+    },
+    [queueSyncOp]
+  );
 
   const addInvoice = useCallback(
     (inv: InvoiceRecord) => {
@@ -1174,6 +1466,12 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         setCustomizerOpen,
         searchOpen,
         setSearchOpen,
+        authUser,
+        isAuthenticated: Boolean(authUser),
+        registerCompany,
+        loginCompany,
+        changePassword,
+        logoutCompany,
         products,
         addProduct,
         stockMovements,

@@ -1,3 +1,4 @@
+import { extractBearerToken, verifySessionToken } from '../server/auth.ts';
 import {
   pullWorkspaceSnapshot,
   pushWorkspaceSnapshot,
@@ -6,6 +7,7 @@ import {
 
 interface VercelLikeRequest {
   method?: string;
+  headers?: Record<string, string | string[] | undefined>;
   query?: Record<string, string | string[] | undefined>;
   body?: unknown;
 }
@@ -17,11 +19,18 @@ interface VercelLikeResponse {
 
 export default async function handler(req: VercelLikeRequest, res: VercelLikeResponse) {
   try {
+    const token = extractBearerToken(req.headers?.authorization);
+    const claims = verifySessionToken(token);
+    if (!claims) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+
     if (req.method === 'GET') {
       const rawId = req.query?.workspaceId;
       const workspaceId = Array.isArray(rawId) ? rawId[0] : rawId;
-      const result = await pullWorkspaceSnapshot(workspaceId);
-      res.status(200).json(result);
+      const result = await pullWorkspaceSnapshot(claims, workspaceId);
+      res.status(result.status).json(result);
       return;
     }
 
@@ -40,8 +49,8 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
         res.status(400).json({ ok: false, error: validated.error });
         return;
       }
-      const result = await pushWorkspaceSnapshot(validated.data);
-      res.status(200).json(result);
+      const result = await pushWorkspaceSnapshot(claims, validated.data);
+      res.status(result.status).json(result);
       return;
     }
 

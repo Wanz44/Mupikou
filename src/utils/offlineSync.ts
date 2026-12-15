@@ -12,7 +12,10 @@ export type SyncEntity =
   | 'wishlist'
   | 'invoices'
   | 'calendarEvents'
-  | 'projects';
+  | 'projects'
+  | 'payroll'
+  | 'notifications'
+  | 'emails';
 
 export interface PendingSyncOp {
   id: string;
@@ -49,10 +52,13 @@ export interface WorkspaceSnapshot {
   invoices: unknown[];
   calendarEvents: unknown[];
   projects: unknown[];
+  payroll: unknown[];
+  notifications: unknown[];
+  emails: unknown[];
 }
 
 export const DEFAULT_SYNC_META: SyncMeta = {
-  workspaceId: 'mupikou-main',
+  workspaceId: 'local-preview',
   version: 0,
   lastSyncedAt: null,
   provider: 'local-storage',
@@ -78,6 +84,89 @@ export function enqueueSyncOperation(
   return next;
 }
 
+/**
+ * Removes only the operation IDs acknowledged by the server batch,
+ * preserving any newer mutations recorded while the network request was in flight.
+ */
+export function removeAckedOperations(
+  queue: PendingSyncOp[],
+  ackedIds: ReadonlySet<string>
+): PendingSyncOp[] {
+  if (ackedIds.size === 0) return queue;
+  return queue.filter((op) => !ackedIds.has(op.id));
+}
+
+function mergeArrayById(localArr: unknown[], remoteArr: unknown[] | undefined): unknown[] {
+  if (!Array.isArray(remoteArr)) return localArr;
+  const localById = new Map<string, unknown>();
+  const localNoId: unknown[] = [];
+
+  for (const item of localArr) {
+    if (item && typeof item === 'object' && 'id' in item && typeof (item as { id?: unknown }).id === 'string') {
+      localById.set((item as { id: string }).id, item);
+    } else {
+      localNoId.push(item);
+    }
+  }
+
+  if (localById.size === 0 && localNoId.length > 0) {
+    return localArr;
+  }
+
+  const seenIds = new Set<string>();
+  const merged: unknown[] = [];
+
+  // Keep local items first (preserving local offline edits)
+  for (const item of localArr) {
+    if (item && typeof item === 'object' && 'id' in item && typeof (item as { id?: unknown }).id === 'string') {
+      const id = (item as { id: string }).id;
+      seenIds.add(id);
+      merged.push(item);
+    } else {
+      merged.push(item);
+    }
+  }
+
+  // Append remote-only records added concurrently by another teammate
+  for (const rItem of remoteArr) {
+    if (rItem && typeof rItem === 'object' && 'id' in rItem && typeof (rItem as { id?: unknown }).id === 'string') {
+      const id = (rItem as { id: string }).id;
+      if (!seenIds.has(id)) {
+        seenIds.add(id);
+        merged.push(rItem);
+      }
+    }
+  }
+
+  return merged;
+}
+
+export function mergeConflictingSnapshots<T extends WorkspaceSnapshot>(
+  local: T,
+  remote: Partial<T> | null | undefined
+): T {
+  if (!remote) return local;
+  return {
+    ...local,
+    products: mergeArrayById(local.products, remote.products),
+    stockMovements: mergeArrayById(local.stockMovements, remote.stockMovements),
+    purchaseOrders: mergeArrayById(local.purchaseOrders, remote.purchaseOrders),
+    orders: mergeArrayById(local.orders, remote.orders),
+    deals: mergeArrayById(local.deals, remote.deals),
+    kanbanTasks: mergeArrayById(local.kanbanTasks, remote.kanbanTasks),
+    cart: local.cart,
+    wishlist: Array.isArray(remote.wishlist)
+      ? Array.from(new Set([...(local.wishlist as string[]), ...(remote.wishlist as string[])]))
+      : local.wishlist,
+    invoices: mergeArrayById(local.invoices, remote.invoices),
+    calendarEvents: mergeArrayById(local.calendarEvents, remote.calendarEvents),
+    projects: mergeArrayById(local.projects, remote.projects),
+    payroll: mergeArrayById(local.payroll, remote.payroll),
+    notifications: mergeArrayById(local.notifications, remote.notifications),
+    emails: mergeArrayById(local.emails, remote.emails),
+  };
+}
+
 export function reconcileWorkspaceState<T extends WorkspaceSnapshot>(params: {
   local: T;
   remote: Partial<T> | null;
@@ -99,12 +188,11 @@ export function reconcileWorkspaceState<T extends WorkspaceSnapshot>(params: {
     };
   }
 
-  // Offline-first invariant: unsent local edits take precedence over remote state
-  // so offline work is never overwritten when connectivity resumes.
   if (pendingQueue.length > 0) {
+    const merged = remoteVersion > localVersion ? mergeConflictingSnapshots(local, remote) : local;
     return {
       source: 'local',
-      merged: local,
+      merged,
       shouldPush: true,
     };
   }
@@ -123,6 +211,9 @@ export function reconcileWorkspaceState<T extends WorkspaceSnapshot>(params: {
       ...(Array.isArray(remote.invoices) ? { invoices: remote.invoices } : {}),
       ...(Array.isArray(remote.calendarEvents) ? { calendarEvents: remote.calendarEvents } : {}),
       ...(Array.isArray(remote.projects) ? { projects: remote.projects } : {}),
+      ...(Array.isArray(remote.payroll) ? { payroll: remote.payroll } : {}),
+      ...(Array.isArray(remote.notifications) ? { notifications: remote.notifications } : {}),
+      ...(Array.isArray(remote.emails) ? { emails: remote.emails } : {}),
     };
     return {
       source: 'remote',

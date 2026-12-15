@@ -5,10 +5,17 @@ import { ASSETS } from '../../data/seedData';
 import { translateNotification, type AppLanguage } from '../../utils/i18n';
 
 export function AccountSettingsPage() {
-  const { settings, updateSettings, showToast, tr } = useAurora();
+  const { settings, updateSettings, showToast, tr, authUser, isAuthenticated, navigate } = useAurora();
   const [tab, setTab] = useState<'profile' | 'security' | 'billing'>('profile');
-  const [name, setName] = useState('Captain');
-  const [email, setEmail] = useState('captain@mupikou.io');
+  const [name, setName] = useState(authUser?.name || 'Captain');
+  const [email, setEmail] = useState(authUser?.email || 'captain@mupikou.io');
+
+  React.useEffect(() => {
+    if (authUser) {
+      setName(authUser.name);
+      setEmail(authUser.email);
+    }
+  }, [authUser]);
 
   const tabs: { id: 'profile' | 'security' | 'billing'; label: string }[] = [
     { id: 'profile', label: tr('Profile', 'Profil', 'Perfil', 'Profil') },
@@ -46,12 +53,27 @@ export function AccountSettingsPage() {
           }}
           className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4"
         >
-          <div className="flex items-center gap-4">
-            <img src={ASSETS.avatarCaptain} alt="Captain" referrerPolicy="no-referrer" className="w-16 h-16 rounded-full object-cover border border-slate-200" />
-            <div>
-              <div className="text-sm font-bold">{name}</div>
-              <div className="text-xs text-slate-500">{tr('Workspace Administrator', 'Administrateur de l’espace', 'Administrador del espacio', 'Workspace-Administrator')}</div>
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex items-center gap-4">
+              <img src={ASSETS.avatarCaptain} alt="Captain" referrerPolicy="no-referrer" className="w-16 h-16 rounded-full object-cover border border-slate-200" />
+              <div>
+                <div className="text-sm font-bold">{name}</div>
+                <div className="text-xs text-slate-500">
+                  {authUser?.companyName
+                    ? `${authUser.companyName} · ${tr('Workspace Administrator', 'Administrateur de l’espace', 'Administrador del espacio', 'Workspace-Administrator')}`
+                    : tr('Workspace Administrator', 'Administrateur de l’espace', 'Administrador del espacio', 'Workspace-Administrator')}
+                </div>
+              </div>
             </div>
+            {!isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => navigate('/authentication/default/jwt/login')}
+                className="px-3.5 py-2 rounded-lg border border-[var(--aurora-primary)] text-[var(--aurora-primary)] text-xs font-semibold hover:bg-[var(--aurora-primary-soft)]"
+              >
+                {tr('Sign In / Create Company', 'Connexion / Créer entreprise', 'Iniciar sesión / Crear empresa', 'Anmelden / Unternehmen erstellen')}
+              </button>
+            )}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
@@ -379,7 +401,14 @@ export function FaqPage() {
 }
 
 export function AuthPage({ mode }: { mode: string }) {
-  const { navigate, showToast, tr } = useAurora();
+  const { navigate, showToast, tr, loginCompany, registerCompany, changePassword, isAuthenticated } = useAurora();
+  const [name, setName] = useState('');
+  const [companyName, setCompanyName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [code2fa, setCode2fa] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (mode === '404') {
     return (
@@ -402,12 +431,89 @@ export function AuthPage({ mode }: { mode: string }) {
     mode === 'login'
       ? tr('Login', 'Connexion', 'Iniciar sesión', 'Anmelden')
       : mode === 'sign-up'
-      ? tr('Sign Up', 'Créer un compte', 'Registrarse', 'Registrieren')
+      ? tr('Create Company Workspace', 'Créer un espace entreprise', 'Crear espacio de empresa', 'Unternehmensbereich erstellen')
       : mode === 'forgot-password'
       ? tr('Forgot Password', 'Mot de passe oublié', 'Recuperar contraseña', 'Passwort vergessen')
       : mode === '2FA'
       ? tr('Two-Factor Verification', 'Double authentification (2FA)', 'Verificación 2FA', 'Zwei-Faktor-Prüfung')
       : tr('Set Password', 'Définir le mot de passe', 'Definir contraseña', 'Passwort festlegen');
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (mode === '2FA') {
+      if (code2fa.trim().length < 6) {
+        setErrorMsg(tr('Enter the 6-digit verification code.', 'Saisissez le code à 6 chiffres.', 'Ingresa el código de 6 dígitos.', '6-stelligen Code eingeben.'));
+        return;
+      }
+      showToast(tr('Two-factor verification confirmed', 'Double authentification validée', 'Verificación 2FA confirmada', '2FA bestätigt'));
+      navigate('/dashboard/ecommerce');
+      return;
+    }
+
+    if (mode === 'forgot-password') {
+      if (!email.trim()) {
+        setErrorMsg(tr('Please enter your email address.', 'Veuillez saisir votre adresse e-mail.', 'Ingresa tu correo electrónico.', 'Bitte E-Mail eingeben.'));
+        return;
+      }
+      showToast(tr('Reset instructions sent if the account exists', 'Instructions envoyées si le compte existe', 'Instrucciones enviadas si la cuenta existe', 'Anweisungen gesendet, falls Konto existiert'));
+      navigate('/authentication/default/jwt/login');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (mode === 'sign-up') {
+        const res = await registerCompany({
+          name: name.trim(),
+          companyName: companyName.trim(),
+          email: email.trim(),
+          password,
+        });
+        if (!res.ok) {
+          setErrorMsg(res.error || tr('Unable to create account.', 'Impossible de créer le compte.', 'No se pudo crear la cuenta.', 'Konto konnte nicht erstellt werden.'));
+          return;
+        }
+        showToast(
+          tr(
+            `Workspace created for ${companyName.trim()}`,
+            `Espace créé pour ${companyName.trim()}`,
+            `Espacio creado para ${companyName.trim()}`,
+            `Arbeitsbereich für ${companyName.trim()} erstellt`
+          )
+        );
+        navigate('/dashboard/ecommerce');
+        return;
+      }
+
+      if (mode === 'set-password') {
+        if (!isAuthenticated) {
+          setErrorMsg(tr('Please sign in first to update your password.', 'Veuillez d’abord vous connecter pour modifier le mot de passe.', 'Inicia sesión primero.', 'Bitte zuerst anmelden.'));
+          return;
+        }
+        const res = await changePassword(password);
+        if (!res.ok) {
+          setErrorMsg(res.error || tr('Unable to update password.', 'Impossible de modifier le mot de passe.', 'No se pudo actualizar.', 'Passwort konnte nicht geändert werden.'));
+          return;
+        }
+        showToast(tr('Password updated successfully', 'Mot de passe mis à jour', 'Contraseña actualizada', 'Passwort aktualisiert'));
+        navigate('/dashboard/ecommerce');
+        return;
+      }
+
+      // Default: login
+      const res = await loginCompany({ email: email.trim(), password });
+      if (!res.ok) {
+        setErrorMsg(res.error || tr('Invalid email or password.', 'E-mail ou mot de passe incorrect.', 'Correo o contraseña incorrectos.', 'Ungültige E-Mail oder Passwort.'));
+        return;
+      }
+      showToast(tr('Signed in to company workspace', 'Connecté à votre espace entreprise', 'Sesión iniciada en el espacio', 'Im Unternehmensbereich angemeldet'));
+      navigate('/dashboard/ecommerce');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="min-h-screen flex items-center justify-center p-6 bg-[var(--aurora-surface-subtle)]">
@@ -417,44 +523,125 @@ export function AuthPage({ mode }: { mode: string }) {
             <ShieldCheck className="w-5 h-5" /> mupikou
           </div>
           <h1 className="text-xl font-bold pt-2">{modeLabel}</h1>
-          <p className="text-xs text-slate-500">{tr('Enter your workspace credentials to continue', 'Saisissez vos identifiants pour accéder à l’espace', 'Ingresa tus credenciales para continuar', 'Zugangsdaten eingeben')}</p>
+          <p className="text-xs text-slate-500">
+            {mode === 'sign-up'
+              ? tr('Create an isolated cloud workspace for your company', 'Créez un espace cloud isolé pour votre entreprise', 'Crea un espacio aislado para tu empresa', 'Isolierten Cloud-Arbeitsbereich erstellen')
+              : tr('Enter your company credentials to synchronize securely', 'Saisissez vos identifiants d’entreprise pour synchroniser', 'Ingresa tus credenciales para sincronizar', 'Zugangsdaten eingeben')}
+          </p>
         </div>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            showToast(tr('Authenticated as Captain', 'Connecté en tant que Captain', 'Sesión iniciada como Captain', 'Angemeldet als Captain'));
-            navigate('/dashboard/ecommerce');
-          }}
-          className="space-y-4"
-        >
-          {mode !== '2FA' && (
+        {errorMsg && (
+          <div role="alert" className="p-3 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium">
+            {errorMsg}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {mode === 'sign-up' && (
+            <>
+              <div>
+                <label className="block text-xs font-semibold mb-1">{tr('Full Name', 'Nom complet', 'Nombre completo', 'Vollständiger Name')}</label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="ex. Kofi Mensah"
+                  className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-transparent text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">{tr('Company Name', 'Nom de l’entreprise', 'Nombre de la empresa', 'Firmenname')}</label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                  placeholder="ex. Wanzcorporation SARL"
+                  className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-transparent text-sm"
+                />
+              </div>
+            </>
+          )}
+          {mode !== '2FA' && mode !== 'set-password' && (
             <div>
               <label className="block text-xs font-semibold mb-1">{tr('Email', 'Adresse e-mail', 'Correo electrónico', 'E-Mail')}</label>
-              <input type="email" required defaultValue="captain@mupikou.io" className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] text-sm" />
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="vous@entreprise.com"
+                className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-transparent text-sm"
+              />
             </div>
           )}
           {(mode === 'login' || mode === 'sign-up' || mode === 'set-password') && (
             <div>
-              <label className="block text-xs font-semibold mb-1">{tr('Password', 'Mot de passe', 'Contraseña', 'Passwort')}</label>
-              <input type="password" required defaultValue="••••••••••••" className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] text-sm" />
+              <label className="block text-xs font-semibold mb-1">{tr('Password (min. 8 characters)', 'Mot de passe (min. 8 caractères)', 'Contraseña (mín. 8 caracteres)', 'Passwort (min. 8 Zeichen)')}</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-transparent text-sm"
+              />
             </div>
           )}
           {mode === '2FA' && (
             <div>
               <label className="block text-xs font-semibold mb-1">{tr('6-Digit Verification Code', 'Code de vérification à 6 chiffres', 'Código de verificación (6 dígitos)', '6-stelliger Bestätigungscode')}</label>
-              <input type="text" required defaultValue="482910" className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] text-sm font-mono-num tracking-widest" />
+              <input
+                type="text"
+                required
+                value={code2fa}
+                onChange={(e) => setCode2fa(e.target.value)}
+                placeholder="482910"
+                className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-transparent text-sm font-mono-num tracking-widest"
+              />
             </div>
           )}
-          <button type="submit" className="w-full py-2.5 rounded-xl bg-[var(--aurora-primary)] text-white text-xs font-semibold">
-            {tr('Continue to Dashboard', 'Continuer vers le tableau de bord', 'Continuar al panel', 'Weiter zum Dashboard')}
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full py-2.5 rounded-xl bg-[var(--aurora-primary)] text-white text-xs font-semibold disabled:opacity-60"
+          >
+            {submitting
+              ? tr('Authenticating...', 'Authentification...', 'Autenticando...', 'Wird angemeldet...')
+              : mode === 'sign-up'
+              ? tr('Create Company Workspace', 'Créer l’espace entreprise', 'Crear espacio', 'Arbeitsbereich erstellen')
+              : tr('Continue to Dashboard', 'Continuer vers le tableau de bord', 'Continuar al panel', 'Weiter zum Dashboard')}
           </button>
         </form>
 
         <div className="flex items-center justify-between text-xs text-[var(--aurora-primary)]">
-          <button type="button" onClick={() => navigate('/authentication/default/jwt/sign-up')} className="hover:underline">
-            {tr('Create account', 'Créer un compte', 'Crear cuenta', 'Konto erstellen')}
-          </button>
+          {mode === 'sign-up' ? (
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg(null);
+                navigate('/authentication/default/jwt/login');
+              }}
+              className="hover:underline"
+            >
+              {tr('Already have an account? Sign in', 'Déjà inscrit ? Se connecter', '¿Ya tienes cuenta? Inicia sesión', 'Bereits ein Konto? Anmelden')}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg(null);
+                navigate('/authentication/default/jwt/sign-up');
+              }}
+              className="hover:underline"
+            >
+              {tr('Create account', 'Créer un compte', 'Crear cuenta', 'Konto erstellen')}
+            </button>
+          )}
           <button type="button" onClick={() => navigate('/dashboard/ecommerce')} className="hover:underline">
             {tr('Return to app', 'Retour à l’application', 'Volver a la app', 'Zurück zur App')}
           </button>

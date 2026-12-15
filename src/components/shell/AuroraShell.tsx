@@ -238,6 +238,9 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
     showToast,
     toastMessage,
     tr,
+    authUser,
+    isAuthenticated,
+    logoutCompany,
   } = useAurora();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -642,10 +645,19 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
               />
             </button>
             {profileOpen && (
-              <div className="absolute right-0 mt-2 w-56 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-2 shadow-lg z-40">
+              <div className="absolute right-0 mt-2 w-60 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-2 shadow-lg z-40">
                 <div className="px-3 py-2 border-b border-[var(--aurora-border)] mb-1">
-                  <div className="text-xs font-bold text-slate-900 dark:text-white">Captain</div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">captain@mupikou.io</div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                    {authUser?.name || 'Captain'}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {authUser?.email || 'captain@mupikou.io'}
+                  </div>
+                  {authUser?.companyName && (
+                    <div className="text-[11px] font-semibold text-[var(--aurora-primary)] truncate mt-0.5">
+                      {authUser.companyName}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -671,11 +683,18 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
                   type="button"
                   onClick={() => {
                     setProfileOpen(false);
+                    if (isAuthenticated) {
+                      logoutCompany();
+                      showToast(tr('Signed out of company workspace', 'Déconnecté de l’espace entreprise', 'Sesión cerrada', 'Abgemeldet'));
+                    }
                     navigate('/authentication/default/jwt/login');
                   }}
                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20"
                 >
-                  <LogOut className="w-3.5 h-3.5" /> {copy.signOut}
+                  <LogOut className="w-3.5 h-3.5" />{' '}
+                  {isAuthenticated
+                    ? copy.signOut
+                    : tr('Sign In / Register', 'Connexion / Inscription', 'Iniciar sesión / Registro', 'Anmelden / Registrieren')}
                 </button>
               </div>
             )}
@@ -791,7 +810,7 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
               >
                 Wanzcorporation
               </a>{' '}
-              | 2026 ©
+              | {new Date().getFullYear()} ©
             </div>
             <div className="font-mono-num">v2.4.1</div>
           </footer>
