@@ -15,8 +15,10 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
+import { Can } from '../../components/auth/Can';
 import { TODAY_ORDERS } from '../../data/seedData';
-import { filterAndPaginateProducts } from '../../utils/platformLogic';
+import { computeInventoryValuation, filterAndPaginateProducts, formatCurrency } from '../../utils/platformLogic';
+import { computeAccountingSummary, computeManufacturingMetrics } from '../../utils/rbac';
 import { ECOM_I18N, translateToken } from '../../utils/i18n';
 import {
   MiniSparkline,
@@ -80,7 +82,20 @@ const CLIENT_COUNTRIES = [
 ];
 
 export function EcommerceDashboard() {
-  const { products, navigate, showToast, settings, tr } = useAurora();
+  const {
+    products,
+    deals,
+    payroll,
+    manufacturingOrders,
+    accountingEntries,
+    activeEmployee,
+    activeRole,
+    canRead,
+    navigate,
+    showToast,
+    settings,
+    tr,
+  } = useAurora();
   const t = ECOM_I18N[settings.language] || ECOM_I18N.EN;
   const [slideIdx, setSlideIdx] = useState(0);
   const [revenueRange, setRevenueRange] = useState<'Last month' | 'Last quarter' | 'Last year'>('Last month');
@@ -91,6 +106,121 @@ export function EcommerceDashboard() {
   const [activityFilter, setActivityFilter] = useState('Last month');
   const [clientFilter, setClientFilter] = useState('Last month');
   const [selectedCountryName, setSelectedCountryName] = useState<string | null>(null);
+
+  const mfgMetrics = useMemo(() => computeManufacturingMetrics(manufacturingOrders), [manufacturingOrders]);
+  const accSummary = useMemo(() => computeAccountingSummary(accountingEntries), [accountingEntries]);
+  const stockValuation = useMemo(() => computeInventoryValuation(products), [products]);
+
+  const roleFocus = useMemo(() => {
+    if (activeRole.id === 'role_production') {
+      return {
+        eyebrow: tr('Production Control View', 'Vue Responsable Production', 'Vista de Producción', 'Produktionsansicht'),
+        headline: tr(
+          `${mfgMetrics.efficiencyPct}% workshop completion across ${mfgMetrics.totalOrders} Manufacturing Orders`,
+          `Rendement atelier à ${mfgMetrics.efficiencyPct}% sur ${mfgMetrics.totalOrders} ordres de fabrication`,
+          `${mfgMetrics.efficiencyPct}% eficiencia en ${mfgMetrics.totalOrders} órdenes`,
+          `${mfgMetrics.efficiencyPct}% Werkstatteffizienz bei ${mfgMetrics.totalOrders} Aufträgen`
+        ),
+        ctaLabel: tr('Open Production Console', 'Ouvrir Atelier & OF', 'Abrir Producción', 'Produktion öffnen'),
+        ctaPath: '/apps/production/orders',
+        kpis: [
+          { label: tr('In Progress OF', 'OF en cours', 'OF en curso', 'Laufende OF'), value: String(mfgMetrics.inProgressCount) },
+          { label: tr('QC Ready', 'Prêts contrôle QC', 'Listos QC', 'QS-bereit'), value: String(mfgMetrics.qcReadyCount) },
+          { label: tr('Low Stock Materials', 'Alertes composants', 'Alertas stock', 'Warnungen'), value: String(stockValuation.alertCount) },
+        ],
+      };
+    }
+    if (activeRole.id === 'role_warehouse') {
+      return {
+        eyebrow: tr('Warehouse & Logistics View', 'Vue Magasinier & Entrepôts', 'Vista Almacén', 'Lageransicht'),
+        headline: tr(
+          `${stockValuation.totalUnits.toLocaleString()} units across Kinshasa, Lubumbashi & Rotterdam hubs`,
+          `${stockValuation.totalUnits.toLocaleString()} unités gérées entre Kinshasa, Lubumbashi et Rotterdam`,
+          `${stockValuation.totalUnits.toLocaleString()} unidades en almacenes`,
+          `${stockValuation.totalUnits.toLocaleString()} Einheiten in Lagern`
+        ),
+        ctaLabel: tr('Manage Warehouses', 'Gérer les entrepôts', 'Gestionar almacenes', 'Lager verwalten'),
+        ctaPath: '/apps/ecommerce/admin/warehouses',
+        kpis: [
+          { label: tr('Low / Out of Stock', 'Seuils critiques', 'Stock bajo', 'Warnungen'), value: String(stockValuation.alertCount) },
+          { label: tr('Stock Value', 'Valeur stock', 'Valoración', 'Bestandswert'), value: formatCurrency(stockValuation.totalCostValue) },
+          { label: tr('OF Pending Materials', 'OF à servir', 'OF pendientes', 'Offene OF'), value: String(mfgMetrics.totalOrders - mfgMetrics.completedCount) },
+        ],
+      };
+    }
+    if (activeRole.id === 'role_sales') {
+      const pipelineVal = deals.reduce((s, d) => s + d.value, 0);
+      return {
+        eyebrow: tr('Commercial & CRM View', 'Vue Commercial & Ventes', 'Vista Comercial', 'Vertriebsansicht'),
+        headline: tr(
+          `${formatCurrency(pipelineVal)} active CRM pipeline across ${deals.length} enterprise opportunities`,
+          `${formatCurrency(pipelineVal)} de pipeline CRM actif sur ${deals.length} opportunités`,
+          `${formatCurrency(pipelineVal)} en pipeline comercial`,
+          `${formatCurrency(pipelineVal)} aktive Vertriebspipeline`
+        ),
+        ctaLabel: tr('Open CRM Deals', 'Ouvrir Pipeline CRM', 'Abrir CRM', 'CRM öffnen'),
+        ctaPath: '/apps/crm/deals',
+        kpis: [
+          { label: tr('Active Deals', 'Affaires en cours', 'Ofertas activas', 'Aktive Deals'), value: String(deals.length) },
+          { label: tr('In-Stock SKUs', 'SKUs disponibles', 'SKUs en stock', 'Verfügbare SKUs'), value: String(stockValuation.inStockCount) },
+          { label: tr('Pipeline Total', 'Valeur pipeline', 'Valor pipeline', 'Pipelinewert'), value: formatCurrency(pipelineVal) },
+        ],
+      };
+    }
+    if (activeRole.id === 'role_accounting') {
+      return {
+        eyebrow: tr('Finance & Accounting View', 'Vue Comptabilité & Trésorerie', 'Vista Contable', 'Finanzansicht'),
+        headline: tr(
+          `Net cashflow ${formatCurrency(accSummary.netCashflow)} (${accSummary.marginPct}% net margin)`,
+          `Trésorerie nette de ${formatCurrency(accSummary.netCashflow)} (${accSummary.marginPct} % de marge nette)`,
+          `Flujo neto ${formatCurrency(accSummary.netCashflow)}`,
+          `Netto-Cashflow ${formatCurrency(accSummary.netCashflow)}`
+        ),
+        ctaLabel: tr('Open Accounting Ledger', 'Ouvrir Comptabilité', 'Abrir Contabilidad', 'Buchhaltung öffnen'),
+        ctaPath: '/apps/accounting/treasury',
+        kpis: [
+          { label: tr('Cash Inflows', 'Encaissements', 'Ingresos', 'Einnahmen'), value: formatCurrency(accSummary.totalIncome) },
+          { label: tr('Expenses', 'Charges', 'Gastos', 'Ausgaben'), value: formatCurrency(accSummary.totalExpenses) },
+          { label: tr('To Reconcile', 'À rapprocher', 'Por conciliar', 'Offen'), value: String(accSummary.unreconciledCount) },
+        ],
+      };
+    }
+    if (activeRole.id === 'role_hr') {
+      const pendingPay = payroll.filter((p) => p.status !== 'Paid').length;
+      return {
+        eyebrow: tr('Human Resources View', 'Vue Ressources Humaines', 'Vista RRHH', 'Personalansicht'),
+        headline: tr(
+          `${payroll.length} payroll records tracked · ${pendingPay} pending disbursement`,
+          `${payroll.length} fiches de paie suivies · ${pendingPay} versement(s) en attente`,
+          `${payroll.length} nóminas registradas`,
+          `${payroll.length} Gehaltsabrechnungen erfasst`
+        ),
+        ctaLabel: tr('Open Payroll & HR', 'Ouvrir Paie & RH', 'Abrir Nómina', 'Personal öffnen'),
+        ctaPath: '/apps/hrm/payroll',
+        kpis: [
+          { label: tr('Headcount', 'Effectifs paie', 'Plantilla', 'Mitarbeiter'), value: String(payroll.length) },
+          { label: tr('Pending Payroll', 'Paies en attente', 'Pendientes', 'Ausstehend'), value: String(pendingPay) },
+          { label: tr('Paid This Cycle', 'Versées', 'Pagadas', 'Bezahlt'), value: String(payroll.length - pendingPay) },
+        ],
+      };
+    }
+    return {
+      eyebrow: tr('Executive ERP Overview', 'Vue Direction Générale (ERP Complet)', 'Vista Ejecutiva ERP', 'Geschäftsführung ERP'),
+      headline: tr(
+        `Net cashflow ${formatCurrency(accSummary.netCashflow)} · ${mfgMetrics.totalOrders} OF · ${stockValuation.alertCount} stock alerts`,
+        `Trésorerie nette ${formatCurrency(accSummary.netCashflow)} · ${mfgMetrics.totalOrders} OF actifs · ${stockValuation.alertCount} alerte(s) stock`,
+        `Flujo neto ${formatCurrency(accSummary.netCashflow)} · ${mfgMetrics.totalOrders} OF`,
+        `Netto-Cashflow ${formatCurrency(accSummary.netCashflow)} · ${mfgMetrics.totalOrders} OF`
+      ),
+      ctaLabel: tr('Manage RBAC Roles', 'Gérer Rôles & RBAC', 'Gestionar RBAC', 'RBAC verwalten'),
+      ctaPath: '/apps/admin/rbac',
+      kpis: [
+        { label: tr('Net Margin', 'Marge nette', 'Margen neto', 'Nettomarge'), value: `${accSummary.marginPct}%` },
+        { label: tr('Mfg Efficiency', 'Rendement OF', 'Eficiencia OF', 'OF-Effizienz'), value: `${mfgMetrics.efficiencyPct}%` },
+        { label: tr('Inventory Value', 'Valeur stock', 'Valor stock', 'Lagerwert'), value: formatCurrency(stockValuation.totalRetailValue) },
+      ],
+    };
+  }, [activeRole.id, accSummary, deals, mfgMetrics, payroll, stockValuation, tr]);
 
   const pageSize = showAllProducts ? products.length : 6;
   const paginated = useMemo(
@@ -117,6 +247,32 @@ export function EcommerceDashboard() {
 
   return (
     <div className="w-full">
+      {/* Role-Adaptive ERP Context Strip */}
+      <div className="px-6 py-4 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-0.5">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--aurora-primary)]">
+            {roleFocus.eyebrow} · {activeEmployee.name} ({activeRole.name})
+          </div>
+          <div className="text-sm font-bold text-slate-900 dark:text-white">
+            {roleFocus.headline}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-5">
+          {roleFocus.kpis.map((k) => (
+            <div key={k.label} className="text-right">
+              <div className="text-[11px] text-slate-500">{k.label}</div>
+              <div className="text-sm font-bold tabular-nums text-slate-900 dark:text-white">{k.value}</div>
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={() => navigate(roleFocus.ctaPath)}
+            className="px-3.5 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold hover:opacity-95 whitespace-nowrap"
+          >
+            {roleFocus.ctaLabel}
+          </button>
+        </div>
+      </div>
       {/* Top Split Grid: Left Summary Column + Right KPI/Promo/Revenue */}
       <div className="grid grid-cols-1 xl:grid-cols-12 border-b border-[var(--aurora-border)]">
         {/* Left Column: Greeting + Today's Updates & 16 Orders */}
@@ -163,59 +319,73 @@ export function EcommerceDashboard() {
             </div>
           </div>
 
-          <div className="space-y-3">
-            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">{t.ordersToday}</p>
-            <div className="space-y-2.5">
-              {TODAY_ORDERS.map((ord) => (
-                <button
-                  key={ord.id}
-                  type="button"
-                  onClick={() => navigate('/apps/ecommerce/admin/order')}
-                  className="w-full flex items-center justify-between gap-3 rounded-xl bg-[var(--aurora-surface-subtle)] hover:bg-slate-100/90 dark:hover:bg-slate-800/80 px-3 py-2.5 transition-colors text-left"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={ord.image}
-                      alt={ord.name}
-                      referrerPolicy="no-referrer"
-                      className="w-10 h-10 rounded-lg object-cover bg-white shrink-0 border border-slate-100 dark:border-slate-700"
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">{ord.name}</div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">${ord.price}</div>
-                    </div>
-                  </div>
-                  <span
-                    title={translateToken(ord.status, settings.language)}
-                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
-                      ord.tone === 'amber'
-                        ? 'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400'
-                        : ord.tone === 'blue'
-                        ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
-                        : 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400'
-                    }`}
+          {canRead('sales') ? (
+            <div className="space-y-3">
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">{t.ordersToday}</p>
+              <div className="space-y-2.5">
+                {TODAY_ORDERS.map((ord) => (
+                  <button
+                    key={ord.id}
+                    type="button"
+                    onClick={() => navigate('/apps/ecommerce/admin/order')}
+                    className="w-full flex items-center justify-between gap-3 rounded-xl bg-[var(--aurora-surface-subtle)] hover:bg-slate-100/90 dark:hover:bg-slate-800/80 px-3 py-2.5 transition-colors text-left"
                   >
-                    {ord.tone === 'amber' ? (
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    ) : ord.tone === 'blue' ? (
-                      <Truck className="w-3.5 h-3.5" />
-                    ) : (
-                      <CheckSquare className="w-3.5 h-3.5" />
-                    )}
-                  </span>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={ord.image}
+                        alt={ord.name}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-lg object-cover bg-white shrink-0 border border-slate-100 dark:border-slate-700"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">{ord.name}</div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">${ord.price}</div>
+                      </div>
+                    </div>
+                    <span
+                      title={translateToken(ord.status, settings.language)}
+                      className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+                        ord.tone === 'amber'
+                          ? 'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400'
+                          : ord.tone === 'blue'
+                          ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
+                          : 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400'
+                      }`}
+                    >
+                      {ord.tone === 'amber' ? (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      ) : ord.tone === 'blue' ? (
+                        <Truck className="w-3.5 h-3.5" />
+                      ) : (
+                        <CheckSquare className="w-3.5 h-3.5" />
+                      )}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => navigate('/apps/ecommerce/admin/order-list')}
+                  className="text-xs font-semibold text-[var(--aurora-primary)] hover:underline inline-flex items-center gap-1"
+                >
+                  {t.allOrders} <ChevronRight className="w-3.5 h-3.5" />
                 </button>
-              ))}
+              </div>
             </div>
-            <div className="flex justify-end pt-1">
-              <button
-                type="button"
-                onClick={() => navigate('/apps/ecommerce/admin/order-list')}
-                className="text-xs font-semibold text-[var(--aurora-primary)] hover:underline inline-flex items-center gap-1"
-              >
-                {t.allOrders} <ChevronRight className="w-3.5 h-3.5" />
-              </button>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {tr('Operational Permissions Active', 'Périmètre d’accès actif', 'Permisos activos', 'Aktive Berechtigungen')}
+              </p>
+              <div className="p-3.5 rounded-xl bg-[var(--aurora-surface-subtle)] border border-[var(--aurora-border)] space-y-1.5 text-xs">
+                <div className="font-semibold text-slate-900 dark:text-white">{activeRole.name}</div>
+                <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+                  {tr(activeRole.descriptionEn, activeRole.descriptionFr)}
+                </p>
+              </div>
             </div>
-          </div>
+          )}
         </section>
 
         {/* Right Column: KPIs + Promo Carousel + Revenue Generated */}
@@ -413,14 +583,16 @@ export function EcommerceDashboard() {
                 className="pl-8 pr-3 py-1.5 w-52 rounded-lg bg-[var(--aurora-surface-subtle)] border border-[var(--aurora-border)] text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 outline-none focus:border-[var(--aurora-primary)]"
               />
             </div>
-            <button
-              type="button"
-              onClick={() => navigate('/apps/ecommerce/admin/product-list')}
-              aria-label="Open full product list"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-            >
-              <MoreHorizontal className="w-4 h-4" />
-            </button>
+            <Can I="read" a="products">
+              <button
+                type="button"
+                onClick={() => navigate('/apps/ecommerce/admin/product-list')}
+                aria-label="Open full product list"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+            </Can>
           </div>
         </div>
 
@@ -517,14 +689,16 @@ export function EcommerceDashboard() {
                         >
                           {prod.stockStatus === 'In Stock' ? t.inStock : prod.stockStatus === 'Low Stock' ? t.lowStock : t.outOfStock}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => navigate('/apps/ecommerce/admin/product-listing')}
-                          aria-label={`Manage ${prod.name}`}
-                          className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                        >
-                          <MoreHorizontal className="w-4 h-4" />
-                        </button>
+                        <Can I="update" a="products">
+                          <button
+                            type="button"
+                            onClick={() => navigate('/apps/ecommerce/admin/product-listing')}
+                            aria-label={`Manage ${prod.name}`}
+                            className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                          >
+                            <MoreHorizontal className="w-4 h-4" />
+                          </button>
+                        </Can>
                       </div>
                     </td>
                   </tr>

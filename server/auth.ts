@@ -9,6 +9,7 @@ export interface AuthUserPublic {
   companyName: string;
   workspaceId: string;
   role: 'owner' | 'member';
+  rbacRoleId?: string;
 }
 
 interface StoredUserRecord extends AuthUserPublic {
@@ -24,6 +25,7 @@ export interface SessionTokenPayload {
   companyName: string;
   workspaceId: string;
   role: 'owner' | 'member';
+  rbacRoleId?: string;
   exp: number;
 }
 
@@ -129,6 +131,7 @@ export function signSessionToken(user: AuthUserPublic): string {
     companyName: user.companyName,
     workspaceId: user.workspaceId,
     role: user.role,
+    rbacRoleId: user.rbacRoleId || (user.role === 'owner' ? 'role_admin' : 'role_sales'),
     exp: Date.now() + TOKEN_TTL_MS,
   };
   const headerB64 = toBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));

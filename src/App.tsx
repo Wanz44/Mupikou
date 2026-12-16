@@ -1,6 +1,8 @@
 import React from 'react';
 import { AuroraProvider, useAurora } from './context/AuroraContext';
 import { AuroraShell } from './components/shell/AuroraShell';
+import { RouteGuard } from './components/auth/Can';
+import { getRequiredModuleForPath } from './utils/rbac';
 import { EcommerceDashboard } from './pages/dashboards/EcommerceDashboard';
 import { ProjectDashboard } from './pages/dashboards/ProjectDashboard';
 import { CrmDashboard } from './pages/dashboards/CrmDashboard';
@@ -15,6 +17,9 @@ import { EcommerceAdminApp } from './pages/apps/EcommerceAdminApp';
 import { EcommerceStoreApp } from './pages/apps/EcommerceStoreApp';
 import { CrmApp, ProjectApp, KanbanApp } from './pages/apps/CrmAndProjectApps';
 import { HrmApp, InvoiceApp, HiringApp } from './pages/apps/HrmInvoiceHiringApps';
+import { ManufacturingApp } from './pages/apps/ManufacturingApp';
+import { AccountingApp } from './pages/apps/AccountingApp';
+import { ErpAdminRbacApp } from './pages/apps/ErpAdminRbacApp';
 import {
   EmailApp,
   ChatApp,
@@ -54,7 +59,25 @@ function AuroraRouteSwitch() {
   else if (path === '/dashboard/time-tracker') content = <TimeTrackerDashboard />;
   else if (path === '/dashboard/hiring') content = <HiringDashboard />;
   else if (path === '/dashboard/employee') content = <EmployeeDashboard />;
-  else if (path.startsWith('/apps/ecommerce/admin/')) {
+  else if (path === '/apps/production' || path.startsWith('/apps/production/')) {
+    content = (
+      <ManufacturingApp
+        subRoute={path === '/apps/production' ? 'orders' : path.replace('/apps/production/', '')}
+      />
+    );
+  } else if (path === '/apps/accounting' || path.startsWith('/apps/accounting/')) {
+    content = (
+      <AccountingApp
+        subRoute={path === '/apps/accounting' ? 'treasury' : path.replace('/apps/accounting/', '')}
+      />
+    );
+  } else if (path === '/apps/admin' || path.startsWith('/apps/admin/')) {
+    content = (
+      <ErpAdminRbacApp
+        subRoute={path === '/apps/admin' ? 'rbac' : path.replace('/apps/admin/', '')}
+      />
+    );
+  } else if (path.startsWith('/apps/ecommerce/admin/')) {
     content = <EcommerceAdminApp subRoute={path.replace('/apps/ecommerce/admin/', '')} />;
   } else if (path.startsWith('/apps/ecommerce/customer/')) {
     const rest = path.replace('/apps/ecommerce/customer/', '');
@@ -115,7 +138,12 @@ function AuroraRouteSwitch() {
     content = <AuthPage mode="404" />;
   }
 
-  return <AuroraShell>{content}</AuroraShell>;
+  const requiredModule = getRequiredModuleForPath(path);
+  return (
+    <AuroraShell>
+      <RouteGuard module={requiredModule}>{content}</RouteGuard>
+    </AuroraShell>
+  );
 }
 
 export default function App() {

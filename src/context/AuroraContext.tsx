@@ -15,6 +15,7 @@ import {
 import {
   applyStockMovement,
   deriveStockStatus,
+  getProductCostPrice,
   getProductThreshold,
   parseCsvStockUpdates,
   transferWarehouseStock,
@@ -45,6 +46,23 @@ import {
   type SyncStatusKind,
   type WorkspaceSnapshot,
 } from '../utils/offlineSync';
+import {
+  INITIAL_ACCOUNTING_ENTRIES,
+  INITIAL_AUDIT_LOGS,
+  INITIAL_ERP_EMPLOYEES,
+  INITIAL_ERP_ROLES,
+  INITIAL_MANUFACTURING_ORDERS,
+  canReadModule,
+  hasPermission,
+  type AccountingEntry,
+  type AuditLogEntry,
+  type ErpAction,
+  type ErpEmployee,
+  type ErpModule,
+  type ErpRole,
+  type ManufacturingBomLine,
+  type ManufacturingOrder,
+} from '../utils/rbac';
 import { tx } from '../utils/i18n';
 
 export type NavMenuType = 'combo' | 'sidenav' | 'topnav';
@@ -217,6 +235,43 @@ interface AuroraContextValue {
     statusKind: SyncStatusKind;
   };
   syncNow: (manual?: boolean) => Promise<void>;
+  roles: ErpRole[];
+  employees: ErpEmployee[];
+  activeEmployee: ErpEmployee;
+  activeRole: ErpRole;
+  can: (action: ErpAction, module: ErpModule) => boolean;
+  canRead: (module: ErpModule) => boolean;
+  switchActiveEmployee: (employeeId: string) => void;
+  createRole: (input: { name: string; descriptionEn: string; descriptionFr: string; permissionIds: string[] }) => ErpRole | null;
+  toggleRolePermission: (roleId: string, permissionId: string) => void;
+  deleteCustomRole: (roleId: string) => void;
+  createEmployee: (input: { name: string; email: string; roleId: string; department: string; location: string }) => ErpEmployee | null;
+  updateEmployeeRole: (employeeId: string, roleId: string) => void;
+  toggleEmployeeStatus: (employeeId: string) => void;
+  auditLogs: AuditLogEntry[];
+  logAudit: (action: string, module: ErpModule, details: string) => void;
+  manufacturingOrders: ManufacturingOrder[];
+  createManufacturingOrder: (input: {
+    productId: string;
+    quantity: number;
+    workcenter: string;
+    warehouse: WarehouseName;
+    scheduledDate: string;
+    bom?: ManufacturingBomLine[];
+  }) => ManufacturingOrder | null;
+  advanceManufacturingOrder: (ofId: string) => void;
+  completeManufacturingOrder: (ofId: string) => void;
+  deleteManufacturingOrder: (ofId: string) => void;
+  accountingEntries: AccountingEntry[];
+  createAccountingEntry: (input: {
+    type: AccountingEntry['type'];
+    category: string;
+    reference: string;
+    description: string;
+    amount: number;
+    account: AccountingEntry['account'];
+  }) => void;
+  toggleReconcileEntry: (entryId: string) => void;
 }
 
 const DEFAULT_SETTINGS: ThemeSettings = {
@@ -393,6 +448,24 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const [projects, setProjects] = useState<ProjectRecord[]>(() =>
     loadStoredWithFallback('mupikou_projects', 'aurora_projects', INITIAL_PROJECTS)
   );
+  const [roles, setRoles] = useState<ErpRole[]>(() =>
+    loadStoredWithFallback('mupikou_erp_roles', null, INITIAL_ERP_ROLES)
+  );
+  const [employees, setEmployees] = useState<ErpEmployee[]>(() =>
+    loadStoredWithFallback('mupikou_erp_employees', null, INITIAL_ERP_EMPLOYEES)
+  );
+  const [activeEmployeeId, setActiveEmployeeId] = useState<string>(() =>
+    loadStoredWithFallback('mupikou_active_employee_id', null, INITIAL_ERP_EMPLOYEES[0].id)
+  );
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
+    loadStoredWithFallback('mupikou_audit_logs', null, INITIAL_AUDIT_LOGS)
+  );
+  const [manufacturingOrders, setManufacturingOrders] = useState<ManufacturingOrder[]>(() =>
+    loadStoredWithFallback('mupikou_manufacturing_orders', null, INITIAL_MANUFACTURING_ORDERS)
+  );
+  const [accountingEntries, setAccountingEntries] = useState<AccountingEntry[]>(() =>
+    loadStoredWithFallback('mupikou_accounting_entries', null, INITIAL_ACCOUNTING_ENTRIES)
+  );
 
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerSeconds, setTimerSeconds] = useState(4932);
@@ -408,6 +481,24 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     typeof window !== 'undefined'
       ? safeReadJson<SyncMeta>(window.localStorage, SYNC_META_KEY, DEFAULT_SYNC_META)
       : DEFAULT_SYNC_META
+  );
+
+  const activeEmployee = React.useMemo(() => {
+    return employees.find((e) => e.id === activeEmployeeId) || employees[0] || INITIAL_ERP_EMPLOYEES[0];
+  }, [employees, activeEmployeeId]);
+
+  const activeRole = React.useMemo(() => {
+    return roles.find((r) => r.id === activeEmployee.roleId) || roles[0] || INITIAL_ERP_ROLES[0];
+  }, [roles, activeEmployee.roleId]);
+
+  const can = useCallback(
+    (action: ErpAction, module: ErpModule) => hasPermission(activeRole, action, module),
+    [activeRole]
+  );
+
+  const canRead = useCallback(
+    (module: ErpModule) => canReadModule(activeRole, module),
+    [activeRole]
   );
 
   const showToast = useCallback((msg: string) => {
@@ -473,6 +564,12 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       localStorage.setItem('mupikou_payroll', JSON.stringify(payroll));
       localStorage.setItem('mupikou_notifications', JSON.stringify(notifications));
       localStorage.setItem('mupikou_emails', JSON.stringify(emails));
+      localStorage.setItem('mupikou_erp_roles', JSON.stringify(roles));
+      localStorage.setItem('mupikou_erp_employees', JSON.stringify(employees));
+      localStorage.setItem('mupikou_active_employee_id', JSON.stringify(activeEmployeeId));
+      localStorage.setItem('mupikou_audit_logs', JSON.stringify(auditLogs));
+      localStorage.setItem('mupikou_manufacturing_orders', JSON.stringify(manufacturingOrders));
+      localStorage.setItem('mupikou_accounting_entries', JSON.stringify(accountingEntries));
     } catch {
       // ignore storage quota errors
     }
@@ -491,6 +588,12 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     payroll,
     notifications,
     emails,
+    roles,
+    employees,
+    activeEmployeeId,
+    auditLogs,
+    manufacturingOrders,
+    accountingEntries,
   ]);
 
   useEffect(() => {
@@ -519,6 +622,11 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       payroll,
       notifications,
       emails,
+      roles,
+      employees,
+      auditLogs,
+      manufacturingOrders,
+      accountingEntries,
     }),
     [
       products,
@@ -535,6 +643,11 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       payroll,
       notifications,
       emails,
+      roles,
+      employees,
+      auditLogs,
+      manufacturingOrders,
+      accountingEntries,
     ]
   );
 
@@ -553,6 +666,15 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     if (Array.isArray(remote.payroll)) setPayroll(remote.payroll as PayrollRecord[]);
     if (Array.isArray(remote.notifications)) setNotifications(remote.notifications as typeof INITIAL_NOTIFICATIONS);
     if (Array.isArray(remote.emails)) setEmails(remote.emails as typeof INITIAL_EMAILS);
+    if (Array.isArray(remote.roles) && remote.roles.length > 0) setRoles(remote.roles as ErpRole[]);
+    if (Array.isArray(remote.employees) && remote.employees.length > 0) setEmployees(remote.employees as ErpEmployee[]);
+    if (Array.isArray(remote.auditLogs)) setAuditLogs(remote.auditLogs as AuditLogEntry[]);
+    if (Array.isArray(remote.manufacturingOrders)) {
+      setManufacturingOrders(remote.manufacturingOrders as ManufacturingOrder[]);
+    }
+    if (Array.isArray(remote.accountingEntries)) {
+      setAccountingEntries(remote.accountingEntries as AccountingEntry[]);
+    }
   }, []);
 
   const syncInFlightRef = React.useRef(false);
@@ -955,6 +1077,24 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     setSettings(DEFAULT_SETTINGS);
   }, []);
 
+  const logAudit = useCallback(
+    (action: string, module: ErpModule, details: string) => {
+      const entry: AuditLogEntry = {
+        id: `AUD-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`,
+        timestamp: formatNowTimestamp(),
+        userId: activeEmployee.id,
+        userName: activeEmployee.name,
+        roleName: activeRole.name,
+        action,
+        module,
+        details,
+      };
+      setAuditLogs((prev) => [entry, ...prev].slice(0, 200));
+      queueSyncOp('auditLogs', action, details);
+    },
+    [activeEmployee.id, activeEmployee.name, activeRole.name, queueSyncOp]
+  );
+
   const pushLowStockAlertIfNeeded = useCallback((updatedProduct: ProductItem, previousStock: number) => {
     const threshold = getProductThreshold(updatedProduct);
     if (updatedProduct.stock <= threshold && previousStock > threshold) {
@@ -1020,8 +1160,11 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         return prev.map((p) => (p.id === productId ? updatedProduct : p));
       });
       queueSyncOp('products', 'adjust_stock', `${productId} (${delta >= 0 ? '+' : ''}${delta})`);
+      if (delta !== 0) {
+        logAudit('products:adjust_stock', 'products', `Ajustement stock SKU #${productId} (${delta >= 0 ? '+' : ''}${delta} · ${warehouse})`);
+      }
     },
-    [pushLowStockAlertIfNeeded, queueSyncOp, tr]
+    [logAudit, pushLowStockAlertIfNeeded, queueSyncOp, tr]
   );
 
   const updateProductThreshold = useCallback(
@@ -1225,6 +1368,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       const existing = orders.find((o) => o.id === id);
       setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, status } : o)));
       queueSyncOp('orders', 'update_order_status', `${id} -> ${status}`);
+      logAudit('sales:update', 'sales', `Statut commande ${id} changé vers ${status}`);
       if (existing && existing.status !== 'Cancelled' && status === 'Cancelled' && existing.lineItems?.length) {
         for (const line of existing.lineItems) {
           adjustProductStock(line.productId, line.quantity, {
@@ -1236,13 +1380,14 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [orders, adjustProductStock, queueSyncOp]
+    [orders, adjustProductStock, logAudit, queueSyncOp]
   );
 
   const addOrder = useCallback(
     (order: OrderRecord) => {
       setOrders((prev) => [order, ...prev]);
       queueSyncOp('orders', 'create_order', order.id);
+      logAudit('sales:create', 'sales', `Création commande ${order.id} (${order.customer} · $${order.total})`);
       if (order.lineItems?.length) {
         for (const line of order.lineItems) {
           adjustProductStock(line.productId, -Math.abs(line.quantity), {
@@ -1255,7 +1400,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [adjustProductStock, queueSyncOp, tr]
+    [adjustProductStock, logAudit, queueSyncOp, tr]
   );
 
   const moveDealStage = useCallback(
@@ -1403,16 +1548,18 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     (id: string, status: PayrollRecord['status']) => {
       setPayroll((prev) => prev.map((p) => (p.id === id ? { ...p, status } : p)));
       queueSyncOp('payroll', 'update_payroll', `${id} -> ${status}`);
+      logAudit('hr:update', 'hr', `Bulletin de paie ${id} marqué ${status}`);
     },
-    [queueSyncOp]
+    [logAudit, queueSyncOp]
   );
 
   const addInvoice = useCallback(
     (inv: InvoiceRecord) => {
       setInvoices((prev) => [inv, ...prev]);
       queueSyncOp('invoices', 'create_invoice', inv.id);
+      logAudit('sales:create', 'sales', `Émission facture ${inv.id} pour ${inv.client}`);
     },
-    [queueSyncOp]
+    [logAudit, queueSyncOp]
   );
 
   const addCalendarEvent = useCallback(
@@ -1435,6 +1582,312 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     setTimerRunning(false);
     setTimerSeconds(0);
   }, []);
+
+  const switchActiveEmployee = useCallback(
+    (employeeId: string) => {
+      const target = employees.find((e) => e.id === employeeId);
+      if (!target) return;
+      setActiveEmployeeId(target.id);
+      const targetRole = roles.find((r) => r.id === target.roleId);
+      showToast(
+        tr(
+          `Active profile: ${target.name} (${targetRole?.name || 'Staff'})`,
+          `Profil actif : ${target.name} (${targetRole?.name || 'Employé'})`,
+          `Perfil activo: ${target.name}`,
+          `Aktives Profil: ${target.name}`
+        )
+      );
+    },
+    [employees, roles, showToast, tr]
+  );
+
+  const createRole = useCallback(
+    (input: { name: string; descriptionEn: string; descriptionFr: string; permissionIds: string[] }): ErpRole | null => {
+      const cleanName = input.name.trim();
+      if (cleanName.length < 2) return null;
+      const newRole: ErpRole = {
+        id: `role_${Date.now().toString().slice(-6)}`,
+        name: cleanName,
+        descriptionEn: input.descriptionEn.trim() || `${cleanName} custom ERP role`,
+        descriptionFr: input.descriptionFr.trim() || `Rôle personnalisé ${cleanName}`,
+        isSystem: false,
+        permissionIds: Array.from(new Set(['dashboard:read', ...input.permissionIds])),
+      };
+      setRoles((prev) => [...prev, newRole]);
+      queueSyncOp('roles', 'create_role', cleanName);
+      logAudit('admin:create', 'admin', `Création du rôle "${cleanName}" (${newRole.permissionIds.length} permissions)`);
+      return newRole;
+    },
+    [logAudit, queueSyncOp]
+  );
+
+  const toggleRolePermission = useCallback(
+    (roleId: string, permissionId: string) => {
+      setRoles((prev) =>
+        prev.map((r) => {
+          if (r.id !== roleId) return r;
+          if (r.id === 'role_admin' && permissionId.startsWith('admin:')) {
+            return r;
+          }
+          const exists = r.permissionIds.includes(permissionId);
+          const nextPerms = exists
+            ? r.permissionIds.filter((p) => p !== permissionId)
+            : [...r.permissionIds, permissionId];
+          return { ...r, permissionIds: nextPerms };
+        })
+      );
+      queueSyncOp('roles', 'toggle_permission', `${roleId}:${permissionId}`);
+      logAudit('admin:update', 'admin', `Modification permission ${permissionId} sur rôle ${roleId}`);
+    },
+    [logAudit, queueSyncOp]
+  );
+
+  const deleteCustomRole = useCallback(
+    (roleId: string) => {
+      const target = roles.find((r) => r.id === roleId);
+      if (!target || target.isSystem) return;
+      setRoles((prev) => prev.filter((r) => r.id !== roleId));
+      setEmployees((prev) => prev.map((e) => (e.roleId === roleId ? { ...e, roleId: 'role_sales' } : e)));
+      queueSyncOp('roles', 'delete_role', target.name);
+      logAudit('admin:delete', 'admin', `Suppression du rôle personnalisé "${target.name}"`);
+    },
+    [logAudit, queueSyncOp, roles]
+  );
+
+  const createEmployee = useCallback(
+    (input: { name: string; email: string; roleId: string; department: string; location: string }): ErpEmployee | null => {
+      if (!input.name.trim() || !input.email.trim()) return null;
+      const emp: ErpEmployee = {
+        id: `emp_${Date.now().toString().slice(-6)}`,
+        name: input.name.trim(),
+        email: input.email.trim().toLowerCase(),
+        roleId: input.roleId,
+        department: input.department.trim() || 'Opérations',
+        location: input.location.trim() || 'Kinshasa',
+        status: 'Active',
+      };
+      setEmployees((prev) => [...prev, emp]);
+      queueSyncOp('employees', 'create_employee', emp.email);
+      logAudit('admin:create', 'admin', `Ajout employé ${emp.name} (${emp.email}) avec rôle ${emp.roleId}`);
+      return emp;
+    },
+    [logAudit, queueSyncOp]
+  );
+
+  const updateEmployeeRole = useCallback(
+    (employeeId: string, roleId: string) => {
+      const emp = employees.find((e) => e.id === employeeId);
+      const roleObj = roles.find((r) => r.id === roleId);
+      setEmployees((prev) => prev.map((e) => (e.id === employeeId ? { ...e, roleId } : e)));
+      queueSyncOp('employees', 'update_employee_role', `${employeeId} -> ${roleId}`);
+      if (emp) {
+        logAudit('admin:update', 'admin', `Rôle de ${emp.name} changé vers ${roleObj?.name || roleId}`);
+      }
+    },
+    [employees, logAudit, queueSyncOp, roles]
+  );
+
+  const toggleEmployeeStatus = useCallback(
+    (employeeId: string) => {
+      const emp = employees.find((e) => e.id === employeeId);
+      if (!emp || emp.id === 'emp_01') return;
+      const nextStatus: ErpEmployee['status'] = emp.status === 'Active' ? 'Suspended' : 'Active';
+      setEmployees((prev) => prev.map((e) => (e.id === employeeId ? { ...e, status: nextStatus } : e)));
+      queueSyncOp('employees', 'toggle_employee_status', `${emp.name} -> ${nextStatus}`);
+      logAudit('admin:update', 'admin', `Statut de ${emp.name} passé à ${nextStatus}`);
+    },
+    [employees, logAudit, queueSyncOp]
+  );
+
+  const createManufacturingOrder = useCallback(
+    (input: {
+      productId: string;
+      quantity: number;
+      workcenter: string;
+      warehouse: WarehouseName;
+      scheduledDate: string;
+      bom?: ManufacturingBomLine[];
+    }): ManufacturingOrder | null => {
+      const prod = products.find((p) => p.id === input.productId) || products[0];
+      if (!prod) return null;
+      const qtyNum = Math.max(1, Math.floor(input.quantity));
+      const newOf: ManufacturingOrder = {
+        id: `OF-2026-${Math.floor(200 + Math.random() * 799)}`,
+        reference: `LOT-${prod.sku}-${String(qtyNum)}`,
+        productId: prod.id,
+        productName: prod.name,
+        sku: prod.sku,
+        quantity: qtyNum,
+        completedQty: 0,
+        workcenter: input.workcenter.trim() || 'Ligne Assemblage Kinshasa',
+        warehouse: input.warehouse,
+        status: 'Planned',
+        scheduledDate: input.scheduledDate.trim() || formatDynamicDate(),
+        supervisor: activeEmployee.name,
+        routingSteps: ['Préparation matières', 'Assemblage châssis', 'Finition & sellerie', 'Contrôle qualité final'],
+        currentStepIndex: 0,
+        bom:
+          input.bom && input.bom.length > 0
+            ? input.bom
+            : [
+                {
+                  materialSku: `MAT-${prod.sku}`,
+                  materialName: `Kit matières premières (${prod.category})`,
+                  qtyPerUnit: 1,
+                  unitCost: getProductCostPrice(prod),
+                },
+              ],
+      };
+      setManufacturingOrders((prev) => [newOf, ...prev]);
+      queueSyncOp('manufacturingOrders', 'create_of', newOf.id);
+      logAudit('production:create', 'production', `Création ${newOf.id} : ${qtyNum}× ${prod.name} (${newOf.warehouse})`);
+      return newOf;
+    },
+    [activeEmployee.name, logAudit, products, queueSyncOp]
+  );
+
+  const advanceManufacturingOrder = useCallback(
+    (ofId: string) => {
+      const target = manufacturingOrders.find((o) => o.id === ofId);
+      if (!target || target.status === 'Completed') return;
+
+      const maxIdx = target.routingSteps.length - 1;
+      const nextStep = Math.min(maxIdx, target.currentStepIndex + 1);
+      const nextStatus: ManufacturingOrder['status'] =
+        target.status === 'Planned'
+          ? 'In Progress'
+          : nextStep >= maxIdx
+          ? 'QC Ready'
+          : 'In Progress';
+      const nextCompleted =
+        nextStatus === 'QC Ready'
+          ? target.quantity
+          : Math.min(target.quantity, Math.round((target.quantity * (nextStep + 1)) / target.routingSteps.length));
+
+      setManufacturingOrders((prev) =>
+        prev.map((o) =>
+          o.id === ofId
+            ? {
+                ...o,
+                status: nextStatus,
+                currentStepIndex: nextStep,
+                completedQty: nextCompleted,
+              }
+            : o
+        )
+      );
+      queueSyncOp('manufacturingOrders', 'advance_of', `${ofId} -> ${nextStatus}`);
+      logAudit('production:update', 'production', `${ofId} avancé vers "${target.routingSteps[nextStep]}" (${nextStatus})`);
+    },
+    [logAudit, manufacturingOrders, queueSyncOp]
+  );
+
+  const completeManufacturingOrder = useCallback(
+    (ofId: string) => {
+      const target = manufacturingOrders.find((o) => o.id === ofId);
+      if (!target || target.status === 'Completed') return;
+
+      setManufacturingOrders((prev) =>
+        prev.map((o) =>
+          o.id === ofId
+            ? {
+                ...o,
+                status: 'Completed',
+                completedQty: o.quantity,
+                currentStepIndex: o.routingSteps.length - 1,
+              }
+            : o
+        )
+      );
+
+      // Add finished goods into warehouse inventory
+      adjustProductStock(target.productId, target.quantity, {
+        type: 'Inbound',
+        warehouse: target.warehouse,
+        reason: `Fabrication achevée (${target.id} · ${target.workcenter})`,
+        actor: activeEmployee.name,
+      });
+
+      const bomCost = target.bom.reduce((s, line) => s + line.qtyPerUnit * line.unitCost, 0) * target.quantity;
+      const costEntry: AccountingEntry = {
+        id: `ACC-${Date.now().toString().slice(-6)}`,
+        date: formatDynamicDate(),
+        type: 'Expense',
+        category: 'Coût de fabrication (OF)',
+        reference: target.id,
+        description: `Consommation matières & atelier — ${target.quantity}× ${target.productName}`,
+        amount: Math.round(bomCost),
+        account: target.warehouse === 'Rotterdam' ? 'ING Rotterdam' : 'Rawbank Kinshasa',
+        reconciled: false,
+        createdBy: activeEmployee.name,
+      };
+      setAccountingEntries((prev) => [costEntry, ...prev]);
+
+      queueSyncOp('manufacturingOrders', 'complete_of', ofId);
+      queueSyncOp('accountingEntries', 'of_cost_entry', target.id);
+      logAudit(
+        'production:approve',
+        'production',
+        `Validation QC ${target.id} : +${target.quantity} ${target.productName} entrés en stock (${target.warehouse})`
+      );
+    },
+    [activeEmployee.name, adjustProductStock, logAudit, manufacturingOrders, queueSyncOp]
+  );
+
+  const deleteManufacturingOrder = useCallback(
+    (ofId: string) => {
+      const target = manufacturingOrders.find((o) => o.id === ofId);
+      if (!target) return;
+      setManufacturingOrders((prev) => prev.filter((o) => o.id !== ofId));
+      queueSyncOp('manufacturingOrders', 'delete_of', ofId);
+      logAudit('production:delete', 'production', `Annulation/suppression de l’OF ${ofId} (${target.productName})`);
+    },
+    [logAudit, manufacturingOrders, queueSyncOp]
+  );
+
+  const createAccountingEntry = useCallback(
+    (input: {
+      type: AccountingEntry['type'];
+      category: string;
+      reference: string;
+      description: string;
+      amount: number;
+      account: AccountingEntry['account'];
+    }) => {
+      const entry: AccountingEntry = {
+        id: `ACC-${Date.now().toString().slice(-6)}`,
+        date: formatDynamicDate(),
+        type: input.type,
+        category: input.category.trim() || 'Opérations générales',
+        reference: input.reference.trim() || `REF-${Date.now().toString().slice(-4)}`,
+        description: input.description.trim(),
+        amount: Math.max(1, Number(input.amount) || 0),
+        account: input.account,
+        reconciled: false,
+        createdBy: activeEmployee.name,
+      };
+      setAccountingEntries((prev) => [entry, ...prev]);
+      queueSyncOp('accountingEntries', 'create_entry', `${entry.type}: ${entry.amount}`);
+      logAudit('accounting:create', 'accounting', `Écriture ${entry.type} (${entry.reference}) : $${entry.amount}`);
+    },
+    [activeEmployee.name, logAudit, queueSyncOp]
+  );
+
+  const toggleReconcileEntry = useCallback(
+    (entryId: string) => {
+      const target = accountingEntries.find((e) => e.id === entryId);
+      if (!target) return;
+      const next = !target.reconciled;
+      setAccountingEntries((prev) => prev.map((e) => (e.id === entryId ? { ...e, reconciled: next } : e)));
+      queueSyncOp('accountingEntries', 'reconcile_entry', `${entryId} -> ${next}`);
+      logAudit(
+        'accounting:update',
+        'accounting',
+        `Rapprochement ${target.reference} (${target.account}) marqué ${next ? 'Rapproché' : 'En attente'}`
+      );
+    },
+    [accountingEntries, logAudit, queueSyncOp]
+  );
 
   const syncState = React.useMemo(
     () => ({
@@ -1523,6 +1976,29 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         tr,
         syncState,
         syncNow,
+        roles,
+        employees,
+        activeEmployee,
+        activeRole,
+        can,
+        canRead,
+        switchActiveEmployee,
+        createRole,
+        toggleRolePermission,
+        deleteCustomRole,
+        createEmployee,
+        updateEmployeeRole,
+        toggleEmployeeStatus,
+        auditLogs,
+        logAudit,
+        manufacturingOrders,
+        createManufacturingOrder,
+        advanceManufacturingOrder,
+        completeManufacturingOrder,
+        deleteManufacturingOrder,
+        accountingEntries,
+        createAccountingEntry,
+        toggleReconcileEntry,
       }}
     >
       {children}

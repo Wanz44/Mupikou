@@ -12,6 +12,7 @@ import {
   DollarSign,
 } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
+import { Can } from '../../components/auth/Can';
 import {
   WAREHOUSE_NAMES,
   computeInventoryValuation,
@@ -211,79 +212,81 @@ export function StockMovementsView({ tabBar }: { tabBar: React.ReactNode }) {
           </div>
         </div>
 
-        <form
-          onSubmit={handleRecordMovement}
-          className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
-        >
-          <div className="md:col-span-2">
-            <label className="block text-xs font-semibold mb-1">{tr('Product', 'Produit', 'Producto', 'Produkt')}</label>
-            <select
-              value={selectedProdId}
-              onChange={(e) => setSelectedProdId(e.target.value)}
-              className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.sku} · {p.name} ({p.stock})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold mb-1">{tr('Type', 'Type', 'Tipo', 'Typ')}</label>
-            <select
-              value={movType}
-              onChange={(e) => setMovType(e.target.value as 'Inbound' | 'Adjustment' | 'Return')}
-              className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-            >
-              <option value="Adjustment">{translateToken('Adjustment', lang)}</option>
-              <option value="Inbound">{translateToken('Inbound', lang)}</option>
-              <option value="Return">{translateToken('Return', lang)}</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold mb-1">{tr('Warehouse', 'Entrepôt', 'Almacén', 'Lager')}</label>
-            <select
-              value={warehouse}
-              onChange={(e) => setWarehouse(e.target.value as WarehouseName)}
-              className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-            >
-              {WAREHOUSE_NAMES.map((w) => (
-                <option key={w} value={w}>
-                  {w}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold mb-1">{tr('Delta (+/-)', 'Variation (+/-)', 'Variación (+/-)', 'Änderung (+/-)')}</label>
-            <input
-              type="number"
-              required
-              value={deltaStr}
-              onChange={(e) => setDeltaStr(e.target.value)}
-              className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs tabular-nums"
-            />
-          </div>
-          <div className="md:col-span-6 flex flex-wrap items-end gap-3">
-            <div className="flex-1 min-w-[200px]">
-              <label className="block text-xs font-semibold mb-1">{tr('Reason', 'Motif', 'Motivo', 'Grund')}</label>
-              <input
-                type="text"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder={tr('e.g. Physical inventory count adjustment', 'ex. Régularisation suite à inventaire physique', 'ej. Ajuste tras conteo físico', 'z. B. Korrektur nach Inventur')}
+        <Can I="adjust_stock" a="products">
+          <form
+            onSubmit={handleRecordMovement}
+            className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
+          >
+            <div className="md:col-span-2">
+              <label className="block text-xs font-semibold mb-1">{tr('Product', 'Produit', 'Producto', 'Produkt')}</label>
+              <select
+                value={selectedProdId}
+                onChange={(e) => setSelectedProdId(e.target.value)}
                 className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+              >
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.sku} · {p.name} ({p.stock})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{tr('Type', 'Type', 'Tipo', 'Typ')}</label>
+              <select
+                value={movType}
+                onChange={(e) => setMovType(e.target.value as 'Inbound' | 'Adjustment' | 'Return')}
+                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+              >
+                <option value="Adjustment">{translateToken('Adjustment', lang)}</option>
+                <option value="Inbound">{translateToken('Inbound', lang)}</option>
+                <option value="Return">{translateToken('Return', lang)}</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{tr('Warehouse', 'Entrepôt', 'Almacén', 'Lager')}</label>
+              <select
+                value={warehouse}
+                onChange={(e) => setWarehouse(e.target.value as WarehouseName)}
+                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+              >
+                {WAREHOUSE_NAMES.map((w) => (
+                  <option key={w} value={w}>
+                    {w}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{tr('Delta (+/-)', 'Variation (+/-)', 'Variación (+/-)', 'Änderung (+/-)')}</label>
+              <input
+                type="number"
+                required
+                value={deltaStr}
+                onChange={(e) => setDeltaStr(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs tabular-nums"
               />
             </div>
-            <button
-              type="submit"
-              className="px-4 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold whitespace-nowrap"
-            >
-              {tr('Record Movement', 'Enregistrer le mouvement', 'Registrar movimiento', 'Bewegung buchen')}
-            </button>
-          </div>
-        </form>
+            <div className="md:col-span-6 flex flex-wrap items-end gap-3">
+              <div className="flex-1 min-w-[200px]">
+                <label className="block text-xs font-semibold mb-1">{tr('Reason', 'Motif', 'Motivo', 'Grund')}</label>
+                <input
+                  type="text"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder={tr('e.g. Physical inventory count adjustment', 'ex. Régularisation suite à inventaire physique', 'ej. Ajuste tras conteo físico', 'z. B. Korrektur nach Inventur')}
+                  className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+                />
+              </div>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold whitespace-nowrap"
+              >
+                {tr('Record Movement', 'Enregistrer le mouvement', 'Registrar movimiento', 'Bewegung buchen')}
+              </button>
+            </div>
+          </form>
+        </Can>
 
         <div className="overflow-x-auto border border-[var(--aurora-border)] rounded-xl">
           <table className="w-full text-left border-collapse">
@@ -457,88 +460,90 @@ export function WarehousesTransferView({ tabBar }: { tabBar: React.ReactNode }) 
           ))}
         </div>
 
-        <form
-          onSubmit={handleTransfer}
-          className="p-5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] space-y-4"
-        >
-          <div className="flex items-center gap-2 text-sm font-bold">
-            <ArrowLeftRight className="w-4 h-4 text-[var(--aurora-primary)]" />
-            {tr('Inter-Warehouse Transfer', 'Transfert inter-entrepôts', 'Transferencia entre almacenes', 'Lager-Umlagerung')}
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-semibold mb-1">{tr('Product', 'Produit', 'Producto', 'Produkt')}</label>
-              <select
-                value={selectedProdId}
-                onChange={(e) => setSelectedProdId(e.target.value)}
-                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-              >
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.sku} · {p.name}
-                  </option>
-                ))}
-              </select>
+        <Can I="adjust_stock" a="products">
+          <form
+            onSubmit={handleTransfer}
+            className="p-5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] space-y-4"
+          >
+            <div className="flex items-center gap-2 text-sm font-bold">
+              <ArrowLeftRight className="w-4 h-4 text-[var(--aurora-primary)]" />
+              {tr('Inter-Warehouse Transfer', 'Transfert inter-entrepôts', 'Transferencia entre almacenes', 'Lager-Umlagerung')}
             </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">
-                {tr('From Hub', 'Entrepôt source', 'Origen', 'Von Lager')} ({maxAvailable})
-              </label>
-              <select
-                value={fromHub}
-                onChange={(e) => setFromHub(e.target.value as WarehouseName)}
-                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-              >
-                {WAREHOUSE_NAMES.map((w) => (
-                  <option key={w} value={w}>
-                    {w} ({activeBreakdown[w]})
-                  </option>
-                ))}
-              </select>
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold mb-1">{tr('Product', 'Produit', 'Producto', 'Produkt')}</label>
+                <select
+                  value={selectedProdId}
+                  onChange={(e) => setSelectedProdId(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+                >
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.sku} · {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">
+                  {tr('From Hub', 'Entrepôt source', 'Origen', 'Von Lager')} ({maxAvailable})
+                </label>
+                <select
+                  value={fromHub}
+                  onChange={(e) => setFromHub(e.target.value as WarehouseName)}
+                  className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+                >
+                  {WAREHOUSE_NAMES.map((w) => (
+                    <option key={w} value={w}>
+                      {w} ({activeBreakdown[w]})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">{tr('To Hub', 'Destination', 'Destino', 'Nach Lager')}</label>
+                <select
+                  value={toHub}
+                  onChange={(e) => setToHub(e.target.value as WarehouseName)}
+                  className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+                >
+                  {WAREHOUSE_NAMES.map((w) => (
+                    <option key={w} value={w}>
+                      {w} ({activeBreakdown[w]})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">{tr('Quantity', 'Quantité', 'Cantidad', 'Menge')}</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={Math.max(1, maxAvailable)}
+                  value={qty}
+                  onChange={(e) => setQty(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs tabular-nums"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{tr('To Hub', 'Destination', 'Destino', 'Nach Lager')}</label>
-              <select
-                value={toHub}
-                onChange={(e) => setToHub(e.target.value as WarehouseName)}
-                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-              >
-                {WAREHOUSE_NAMES.map((w) => (
-                  <option key={w} value={w}>
-                    {w} ({activeBreakdown[w]})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">{tr('Quantity', 'Quantité', 'Cantidad', 'Menge')}</label>
+            <div className="flex flex-wrap items-center gap-3">
               <input
-                type="number"
-                min={1}
-                max={Math.max(1, maxAvailable)}
-                value={qty}
-                onChange={(e) => setQty(e.target.value)}
-                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs tabular-nums"
+                type="text"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder={tr('Transfer note (optional)...', 'Note de transfert (optionnel)...', 'Nota de transferencia...', 'Notiz (optional)...')}
+                className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
               />
+              <button
+                type="submit"
+                disabled={maxAvailable <= 0 || fromHub === toHub}
+                className="px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold disabled:opacity-40"
+              >
+                {tr('Execute Transfer', 'Exécuter le transfert', 'Ejecutar transferencia', 'Umlagerung ausführen')}
+              </button>
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <input
-              type="text"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder={tr('Transfer note (optional)...', 'Note de transfert (optionnel)...', 'Nota de transferencia...', 'Notiz (optional)...')}
-              className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-            />
-            <button
-              type="submit"
-              disabled={maxAvailable <= 0 || fromHub === toHub}
-              className="px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold disabled:opacity-40"
-            >
-              {tr('Execute Transfer', 'Exécuter le transfert', 'Ejecutar transferencia', 'Umlagerung ausführen')}
-            </button>
-          </div>
-        </form>
+          </form>
+        </Can>
 
         <div className="overflow-x-auto border border-[var(--aurora-border)] rounded-xl">
           <table className="w-full text-left border-collapse">
@@ -708,14 +713,16 @@ export function PurchaseOrdersView({ tabBar }: { tabBar: React.ReactNode }) {
                         <strong className="text-[var(--aurora-primary)]">+{rec}</strong> ({formatCurrency(estCost)})
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleQuickReorder(p.id)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
-                    >
-                      <PackagePlus className="w-3.5 h-3.5" />
-                      {tr('Create Restock PO', 'Créer bon de commande', 'Crear orden', 'Bestellung anlegen')}
-                    </button>
+                    <Can I="create" a="vendors">
+                      <button
+                        type="button"
+                        onClick={() => handleQuickReorder(p.id)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
+                      >
+                        <PackagePlus className="w-3.5 h-3.5" />
+                        {tr('Create Restock PO', 'Créer bon de commande', 'Crear orden', 'Bestellung anlegen')}
+                      </button>
+                    </Can>
                   </div>
                 );
               })}
@@ -723,75 +730,77 @@ export function PurchaseOrdersView({ tabBar }: { tabBar: React.ReactNode }) {
           )}
         </div>
 
-        <form
-          onSubmit={handleCreatePO}
-          className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
-        >
-          <div>
-            <label className="block text-xs font-semibold mb-1">{tr('Supplier', 'Fournisseur', 'Proveedor', 'Lieferant')}</label>
-            <input
-              type="text"
-              required
-              value={supplier}
-              onChange={(e) => setSupplier(e.target.value)}
-              className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold mb-1">{tr('Product', 'Produit', 'Producto', 'Produkt')}</label>
-            <select
-              value={selectedProdId}
-              onChange={(e) => setSelectedProdId(e.target.value)}
-              className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.sku} · {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold mb-1">{tr('Destination Hub', 'Entrepôt cible', 'Almacén destino', 'Ziellager')}</label>
-            <select
-              value={warehouse}
-              onChange={(e) => setWarehouse(e.target.value as WarehouseName)}
-              className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-            >
-              {WAREHOUSE_NAMES.map((w) => (
-                <option key={w} value={w}>
-                  {w}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold mb-1">{tr('Order Qty', 'Quantité', 'Cantidad', 'Menge')}</label>
-            <input
-              type="number"
-              min={1}
-              required
-              value={quantity}
-              onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
-              className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold mb-1">{tr('Expected Date', 'Date prévue', 'Fecha estimada', 'Lieferdatum')}</label>
-            <div className="flex gap-2">
+        <Can I="create" a="vendors">
+          <form
+            onSubmit={handleCreatePO}
+            className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
+          >
+            <div>
+              <label className="block text-xs font-semibold mb-1">{tr('Supplier', 'Fournisseur', 'Proveedor', 'Lieferant')}</label>
               <input
                 type="text"
-                value={expectedDate}
-                onChange={(e) => setExpectedDate(e.target.value)}
-                aria-label={tr('Expected date', 'Date prévue', 'Fecha estimada', 'Lieferdatum')}
-                className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+                required
+                value={supplier}
+                onChange={(e) => setSupplier(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
               />
-              <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold whitespace-nowrap">
-                {tr('Issue PO', 'Émettre', 'Emitir', 'Senden')}
-              </button>
             </div>
-          </div>
-        </form>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{tr('Product', 'Produit', 'Producto', 'Produkt')}</label>
+              <select
+                value={selectedProdId}
+                onChange={(e) => setSelectedProdId(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+              >
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.sku} · {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{tr('Destination Hub', 'Entrepôt cible', 'Almacén destino', 'Ziellager')}</label>
+              <select
+                value={warehouse}
+                onChange={(e) => setWarehouse(e.target.value as WarehouseName)}
+                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+              >
+                {WAREHOUSE_NAMES.map((w) => (
+                  <option key={w} value={w}>
+                    {w}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{tr('Order Qty', 'Quantité', 'Cantidad', 'Menge')}</label>
+              <input
+                type="number"
+                min={1}
+                required
+                value={quantity}
+                onChange={(e) => setQuantity(Math.max(1, Number(e.target.value) || 1))}
+                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">{tr('Expected Date', 'Date prévue', 'Fecha estimada', 'Lieferdatum')}</label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={expectedDate}
+                  onChange={(e) => setExpectedDate(e.target.value)}
+                  aria-label={tr('Expected date', 'Date prévue', 'Fecha estimada', 'Lieferdatum')}
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
+                />
+                <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold whitespace-nowrap">
+                  {tr('Issue PO', 'Émettre', 'Emitir', 'Senden')}
+                </button>
+              </div>
+            </div>
+          </form>
+        </Can>
 
         <div className="overflow-x-auto border border-[var(--aurora-border)] rounded-xl">
           <table className="w-full text-left border-collapse">
@@ -836,24 +845,30 @@ export function PurchaseOrdersView({ tabBar }: { tabBar: React.ReactNode }) {
                   </td>
                   <td className="py-3 px-4 text-right">
                     {po.status !== 'Received' ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          receivePurchaseOrder(po.id);
-                          showToast(
-                            tr(
-                              `Shipment ${po.id} received into ${po.warehouse}`,
-                              `Livraison ${po.id} réceptionnée à ${po.warehouse}`,
-                              `Envío ${po.id} recibido en ${po.warehouse}`,
-                              `Lieferung ${po.id} in ${po.warehouse} eingebucht`
-                            )
-                          );
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:opacity-95"
+                      <Can
+                        I="update"
+                        a="vendors"
+                        fallback={<span className="text-slate-400">{tr('Ordered', 'Commandé', 'Pedido', 'Bestellt')}</span>}
                       >
-                        <PackageCheck className="w-3.5 h-3.5" />
-                        {tr('Receive Shipment', 'Réceptionner', 'Recibir envío', 'Wareneingang')}
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            receivePurchaseOrder(po.id);
+                            showToast(
+                              tr(
+                                `Shipment ${po.id} received into ${po.warehouse}`,
+                                `Livraison ${po.id} réceptionnée à ${po.warehouse}`,
+                                `Envío ${po.id} recibido en ${po.warehouse}`,
+                                `Lieferung ${po.id} in ${po.warehouse} eingebucht`
+                              )
+                            );
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:opacity-95"
+                        >
+                          <PackageCheck className="w-3.5 h-3.5" />
+                          {tr('Receive Shipment', 'Réceptionner', 'Recibir envío', 'Wareneingang')}
+                        </button>
+                      </Can>
                     ) : (
                       <span className="inline-flex items-center gap-1 text-emerald-600 font-semibold">
                         <ClipboardCheck className="w-3.5 h-3.5" />

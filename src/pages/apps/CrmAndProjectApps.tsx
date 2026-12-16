@@ -5,9 +5,10 @@ import { formatCurrency } from '../../utils/platformLogic';
 import type { DealItem } from '../../utils/platformLogic';
 import type { KanbanTask } from '../../data/seedData';
 import { translateToken } from '../../utils/i18n';
+import { Can } from '../../components/auth/Can';
 
 export function CrmApp({ subRoute }: { subRoute: string }) {
-  const { deals, moveDealStage, addDeal, navigate, showToast, settings, tr } = useAurora();
+  const { deals, moveDealStage, addDeal, navigate, showToast, settings, tr, can } = useAurora();
   const lang = settings.language;
   const [title, setTitle] = useState('');
   const [company, setCompany] = useState('');
@@ -41,7 +42,9 @@ export function CrmApp({ subRoute }: { subRoute: string }) {
         { label: tr('Deals Board', 'Tableau des affaires', 'Tablero de ofertas', 'Deal-Board'), path: '/apps/crm/deals' },
         { label: tr('Deal Details', 'Détails affaire', 'Detalles de oferta', 'Deal-Details'), path: '/apps/crm/deal-details' },
         { label: tr('Lead Details', 'Détails prospect', 'Detalles de prospecto', 'Lead-Details'), path: '/apps/crm/lead-details' },
-        { label: tr('Add Contact', 'Ajouter contact', 'Añadir contacto', 'Kontakt hinzufügen'), path: '/apps/crm/add-contact' },
+        ...(can('create', 'clients')
+          ? [{ label: tr('Add Contact', 'Ajouter contact', 'Añadir contacto', 'Kontakt hinzufügen'), path: '/apps/crm/add-contact' }]
+          : []),
       ].map((t) => (
         <button
           key={t.path}
@@ -61,6 +64,15 @@ export function CrmApp({ subRoute }: { subRoute: string }) {
     return (
       <div className="w-full bg-[var(--aurora-surface)]">
         {navBar}
+        <Can
+          I="create"
+          a="clients"
+          fallback={
+            <div className="p-6 text-xs text-slate-500">
+              {tr('Permission clients:create required to add CRM contacts.', 'Permission clients:create requise pour créer un contact CRM.', 'Permiso requerido.', 'Berechtigung erforderlich.')}
+            </div>
+          }
+        >
         <div className="p-6 max-w-2xl space-y-5">
           <h1 className="text-xl font-bold">{tr('Add CRM Contact & Opportunity', 'Ajouter un contact et une opportunité CRM', 'Añadir contacto y oportunidad CRM', 'CRM-Kontakt & Chance hinzufügen')}</h1>
           <form onSubmit={handleAddContact} className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4">
@@ -87,6 +99,7 @@ export function CrmApp({ subRoute }: { subRoute: string }) {
             </button>
           </form>
         </div>
+        </Can>
       </div>
     );
   }
@@ -132,13 +145,15 @@ export function CrmApp({ subRoute }: { subRoute: string }) {
             <h1 className="text-xl font-bold">{tr('Deals Pipeline', 'Pipeline commercial', 'Embudo de ventas', 'Vertriebspipeline')}</h1>
             <p className="text-xs text-slate-500">{tr('Advance opportunities across sales stages', 'Faites progresser les opportunités dans les étapes de vente', 'Avanza oportunidades por etapa de venta', 'Verkaufschancen durch Phasen bewegen')}</p>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate('/apps/crm/add-contact')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
-          >
-            <Plus className="w-3.5 h-3.5" /> {tr('New Deal', 'Nouvelle affaire', 'Nueva oferta', 'Neuer Deal')}
-          </button>
+          <Can I="create" a="clients">
+            <button
+              type="button"
+              onClick={() => navigate('/apps/crm/add-contact')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
+            >
+              <Plus className="w-3.5 h-3.5" /> {tr('New Deal', 'Nouvelle affaire', 'Nueva oferta', 'Neuer Deal')}
+            </button>
+          </Can>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
@@ -161,17 +176,19 @@ export function CrmApp({ subRoute }: { subRoute: string }) {
                         <div className="flex items-center justify-between pt-1">
                           <span className="text-xs font-bold tabular-nums text-[var(--aurora-primary)]">{formatCurrency(d.value)}</span>
                           {stage !== 'Closed Won' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                moveDealStage(d.id, stages[nextIdx]);
-                                showToast(`${d.title} → ${translateToken(stages[nextIdx], lang)}`);
-                              }}
-                              aria-label={`${tr('Advance', 'Avancer', 'Avanzar', 'Vorwärts')} ${d.title}`}
-                              className="p-1 rounded bg-slate-100 dark:bg-slate-800 hover:text-[var(--aurora-primary)]"
-                            >
-                              <ArrowRight className="w-3 h-3" />
-                            </button>
+                            <Can I="update" a="clients">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  moveDealStage(d.id, stages[nextIdx]);
+                                  showToast(`${d.title} → ${translateToken(stages[nextIdx], lang)}`);
+                                }}
+                                aria-label={`${tr('Advance', 'Avancer', 'Avanzar', 'Vorwärts')} ${d.title}`}
+                                className="p-1 rounded bg-slate-100 dark:bg-slate-800 hover:text-[var(--aurora-primary)]"
+                              >
+                                <ArrowRight className="w-3 h-3" />
+                              </button>
+                            </Can>
                           )}
                         </div>
                       </div>

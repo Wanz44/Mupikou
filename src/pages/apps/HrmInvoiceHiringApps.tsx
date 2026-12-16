@@ -3,9 +3,10 @@ import { Plus, Trash2, Printer, CheckCircle2, Briefcase } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
 import { calculateInvoiceTotals, calculatePayrollEntry, formatCurrency, type InvoiceLineItem } from '../../utils/platformLogic';
 import { translateToken } from '../../utils/i18n';
+import { Can } from '../../components/auth/Can';
 
 export function HrmApp({ subRoute }: { subRoute: string }) {
-  const { payroll, updatePayrollStatus, navigate, showToast, settings, tr } = useAurora();
+  const { payroll, updatePayrollStatus, navigate, showToast, settings, tr, can } = useAurora();
   const lang = settings.language;
   const [goals, setGoals] = useState([
     { id: 'G-1', titleEn: 'Reduce order dispatch SLA under 4 hours', titleFr: 'Réduire le délai d’expédition sous 4 heures', owner: 'Operations', progress: 84, status: 'On Track' },
@@ -21,7 +22,9 @@ export function HrmApp({ subRoute }: { subRoute: string }) {
         { label: tr('Run Payroll', 'Lancer la paie', 'Ejecutar nómina', 'Lohnlauf starten'), path: '/apps/hrm/payroll/run' },
         { label: tr('Payroll Review', 'Revue de paie', 'Revisión de nómina', 'Lohnprüfung'), path: '/apps/hrm/payroll/review' },
         { label: tr('Goals', 'Objectifs', 'Objetivos', 'Ziele'), path: '/apps/hrm/performance/goals' },
-        { label: tr('New Goal', 'Nouvel objectif', 'Nuevo objetivo', 'Neues Ziel'), path: '/apps/hrm/performance/new-goal' },
+        ...(can('create', 'hr')
+          ? [{ label: tr('New Goal', 'Nouvel objectif', 'Nuevo objetivo', 'Neues Ziel'), path: '/apps/hrm/performance/new-goal' }]
+          : []),
         { label: tr('Appraisals', 'Évaluations', 'Evaluaciones', 'Bewertungen'), path: '/apps/hrm/performance/appraisals' },
         { label: tr('Cycle', 'Cycle', 'Ciclo', 'Zyklus'), path: '/apps/hrm/performance/cycle' },
         { label: tr('Feedback', 'Retours', 'Comentarios', 'Feedback'), path: '/apps/hrm/performance/feedback' },
@@ -75,13 +78,15 @@ export function HrmApp({ subRoute }: { subRoute: string }) {
         <div className="p-6 space-y-5">
           <div className="flex items-center justify-between">
             <h1 className="text-xl font-bold">{tr('Performance Management & OKRs', 'Gestion de la performance & OKR', 'Gestión de desempeño y OKRs', 'Leistungsmanagement & OKRs')}</h1>
-            <button
-              type="button"
-              onClick={() => navigate('/apps/hrm/performance/new-goal')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
-            >
-              <Plus className="w-3.5 h-3.5" /> {tr('New Goal', 'Nouvel objectif', 'Nuevo objetivo', 'Neues Ziel')}
-            </button>
+            <Can I="create" a="hr">
+              <button
+                type="button"
+                onClick={() => navigate('/apps/hrm/performance/new-goal')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" /> {tr('New Goal', 'Nouvel objectif', 'Nuevo objetivo', 'Neues Ziel')}
+              </button>
+            </Can>
           </div>
           <div className="border border-[var(--aurora-border)] rounded-xl divide-y divide-[var(--aurora-border)]">
             {goals.map((g) => (
@@ -120,16 +125,18 @@ export function HrmApp({ subRoute }: { subRoute: string }) {
             </h1>
             <p className="text-xs text-slate-500">{tr('Calculated gross salary, tax withholding, deductions, and net disbursement', 'Salaire brut calculé, retenues fiscales, déductions et versement net', 'Salario bruto, impuestos, deducciones y pago neto', 'Berechnetes Brutto, Steuern, Abzüge und Nettoauszahlung')}</p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              payroll.forEach((p) => updatePayrollStatus(p.id, 'Paid'));
-              showToast(tr('All pending payroll entries disbursed', 'Tous les bulletins en attente ont été versés', 'Todas las nóminas pendientes pagadas', 'Alle ausstehenden Löhne ausgezahlt'));
-            }}
-            className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
-          >
-            {tr('Approve & Disburse All', 'Tout approuver et verser', 'Aprobar y pagar todo', 'Alle freigeben & auszahlen')}
-          </button>
+          <Can I="update" a="hr">
+            <button
+              type="button"
+              onClick={() => {
+                payroll.forEach((p) => updatePayrollStatus(p.id, 'Paid'));
+                showToast(tr('All pending payroll entries disbursed', 'Tous les bulletins en attente ont été versés', 'Todas las nóminas pendientes pagadas', 'Alle ausstehenden Löhne ausgezahlt'));
+              }}
+              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+            >
+              {tr('Approve & Disburse All', 'Tout approuver et verser', 'Aprobar y pagar todo', 'Alle freigeben & auszahlen')}
+            </button>
+          </Can>
         </div>
 
         <div className="overflow-x-auto border border-[var(--aurora-border)] rounded-xl">
@@ -175,7 +182,7 @@ export function HrmApp({ subRoute }: { subRoute: string }) {
 }
 
 export function InvoiceApp({ subRoute }: { subRoute: string }) {
-  const { invoices, addInvoice, navigate, showToast, settings, tr } = useAurora();
+  const { invoices, addInvoice, navigate, showToast, settings, tr, can } = useAurora();
   const lang = settings.language;
   const [client, setClient] = useState('Northstar Labs Inc.');
   const [email, setEmail] = useState('billing@northstar.io');
@@ -192,7 +199,9 @@ export function InvoiceApp({ subRoute }: { subRoute: string }) {
     <div className="px-6 py-3 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex flex-wrap gap-2">
       {[
         { label: tr('Invoice List', 'Liste des factures', 'Lista de facturas', 'Rechnungsliste'), path: '/apps/invoice/list' },
-        { label: tr('Create Invoice', 'Créer une facture', 'Crear factura', 'Rechnung erstellen'), path: '/apps/invoice/create' },
+        ...(can('create', 'sales')
+          ? [{ label: tr('Create Invoice', 'Créer une facture', 'Crear factura', 'Rechnung erstellen'), path: '/apps/invoice/create' }]
+          : []),
         { label: tr('Invoice Preview', 'Aperçu facture', 'Vista de factura', 'Rechnungsvorschau'), path: '/apps/invoice/preview' },
       ].map((t) => (
         <button
@@ -213,6 +222,15 @@ export function InvoiceApp({ subRoute }: { subRoute: string }) {
     return (
       <div className="w-full bg-[var(--aurora-surface)]">
         {navBar}
+        <Can
+          I="create"
+          a="sales"
+          fallback={
+            <div className="p-6 text-xs text-slate-500">
+              {tr('Permission sales:create required to issue invoices.', 'Permission sales:create requise pour émettre une facture.', 'Permiso requerido.', 'Berechtigung erforderlich.')}
+            </div>
+          }
+        >
         <div className="p-6 max-w-4xl space-y-6">
           <h1 className="text-xl font-bold">{tr('Create Invoice', 'Créer une facture', 'Crear factura', 'Rechnung erstellen')}</h1>
           <form
@@ -320,6 +338,7 @@ export function InvoiceApp({ subRoute }: { subRoute: string }) {
             </div>
           </form>
         </div>
+        </Can>
       </div>
     );
   }
@@ -389,13 +408,15 @@ export function InvoiceApp({ subRoute }: { subRoute: string }) {
       <div className="p-6 space-y-5">
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-bold">{tr('Invoice Directory', 'Répertoire des factures', 'Directorio de facturas', 'Rechnungsverzeichnis')}</h1>
-          <button
-            type="button"
-            onClick={() => navigate('/apps/invoice/create')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
-          >
-            <Plus className="w-3.5 h-3.5" /> {tr('New Invoice', 'Nouvelle facture', 'Nueva factura', 'Neue Rechnung')}
-          </button>
+          <Can I="create" a="sales">
+            <button
+              type="button"
+              onClick={() => navigate('/apps/invoice/create')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
+            >
+              <Plus className="w-3.5 h-3.5" /> {tr('New Invoice', 'Nouvelle facture', 'Nueva factura', 'Neue Rechnung')}
+            </button>
+          </Can>
         </div>
         <div className="border border-[var(--aurora-border)] rounded-xl overflow-hidden">
           <table className="w-full text-left border-collapse">

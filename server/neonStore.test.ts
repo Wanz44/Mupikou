@@ -156,6 +156,35 @@ test('multi-tenant workspace isolation blocks cross-company access and detects o
     });
     assert.equal(push2.ok, true);
     if (push2.ok) assert.equal(push2.version, 2);
+
+    // Non-admin member cannot mutate roles or employees (403 RBAC denied)
+    const memberClaims = {
+      ...claimsA,
+      role: 'member' as const,
+      rbacRoleId: 'role_sales',
+    };
+    const pushSeed = await pushWorkspaceSnapshot(claimsA, {
+      baseVersion: 2,
+      snapshot: {
+        products: [{ id: '1', stock: 25 }],
+        roles: [{ id: 'role_sales', name: 'Commercial', permissionIds: ['sales:read'] }],
+        employees: [{ id: 'emp_04', name: 'Claire', roleId: 'role_sales' }],
+      },
+      pendingOperations: [],
+    });
+    assert.equal(pushSeed.ok, true);
+
+    const unauthorizedRbacPush = await pushWorkspaceSnapshot(memberClaims, {
+      baseVersion: 3,
+      snapshot: {
+        products: [{ id: '1', stock: 25 }],
+        roles: [{ id: 'role_sales', name: 'Commercial', permissionIds: ['admin:update'] }],
+        employees: [{ id: 'emp_04', name: 'Claire', roleId: 'role_admin' }],
+      },
+      pendingOperations: [],
+    });
+    assert.equal(unauthorizedRbacPush.ok, false);
+    assert.equal(unauthorizedRbacPush.status, 403);
   } finally {
     if (prevUrl !== undefined) process.env.DATABASE_URL = prevUrl;
   }

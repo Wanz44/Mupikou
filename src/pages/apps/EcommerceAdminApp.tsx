@@ -10,6 +10,7 @@ import {
   PackagePlus,
 } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
+import { Can } from '../../components/auth/Can';
 import { ASSETS } from '../../data/seedData';
 import {
   WAREHOUSE_NAMES,
@@ -44,6 +45,8 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
     showToast,
     settings,
     tr,
+    can,
+    canRead,
   } = useAurora();
   const lang = settings.language;
   const [search, setSearch] = useState('');
@@ -235,47 +238,50 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
   const tabBar = (
     <div className="px-6 py-3 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex flex-wrap items-center gap-2">
       {[
-        { label: tr('Product List', 'Liste produits', 'Lista de productos', 'Produktliste'), path: '/apps/ecommerce/admin/product-list' },
-        { label: tr('Product Listing', 'Publier un produit', 'Publicar producto', 'Produkt veröffentlichen'), path: '/apps/ecommerce/admin/product-listing' },
-        { label: tr('Stock Movements', 'Mouvements de stock', 'Movimientos de stock', 'Lagerbewegungen'), path: '/apps/ecommerce/admin/stock-movements' },
-        { label: tr('Warehouses', 'Entrepôts', 'Almacenes', 'Lagerhäuser'), path: '/apps/ecommerce/admin/warehouses' },
+        { label: tr('Product List', 'Liste produits', 'Lista de productos', 'Produktliste'), path: '/apps/ecommerce/admin/product-list', allowed: canRead('products') },
+        { label: tr('Product Listing', 'Publier un produit', 'Publicar producto', 'Produkt veröffentlichen'), path: '/apps/ecommerce/admin/product-listing', allowed: can('create', 'products') },
+        { label: tr('Stock Movements', 'Mouvements de stock', 'Movimientos de stock', 'Lagerbewegungen'), path: '/apps/ecommerce/admin/stock-movements', allowed: canRead('products') },
+        { label: tr('Warehouses', 'Entrepôts', 'Almacenes', 'Lagerhäuser'), path: '/apps/ecommerce/admin/warehouses', allowed: canRead('products') },
         {
           label: tr('Purchase Orders', 'Réapprovisionnement', 'Órdenes de compra', 'Bestellaufträge'),
           path: '/apps/ecommerce/admin/purchase-orders',
           badge: alertCount > 0 ? alertCount : undefined,
+          allowed: canRead('vendors'),
         },
-        { label: tr('Order List', 'Liste commandes', 'Lista de pedidos', 'Bestellliste'), path: '/apps/ecommerce/admin/order-list' },
-        { label: tr('Order Details', 'Détails commande', 'Detalles del pedido', 'Bestelldetails'), path: '/apps/ecommerce/admin/order' },
-        { label: tr('Create Order', 'Créer commande', 'Crear pedido', 'Bestellung anlegen'), path: '/apps/ecommerce/admin/create-order' },
-        { label: tr('Refunds', 'Remboursements', 'Reembolsos', 'Erstattungen'), path: '/apps/ecommerce/admin/refund' },
-        { label: tr('Invoice List', 'Liste factures', 'Lista de facturas', 'Rechnungsliste'), path: '/apps/ecommerce/admin/invoice-list' },
-        { label: tr('Invoice View', 'Aperçu facture', 'Vista de factura', 'Rechnungsansicht'), path: '/apps/ecommerce/admin/invoice' },
-      ].map((t) => {
-        const active = `/apps/ecommerce/admin/${subRoute}` === t.path;
-        return (
-          <button
-            key={t.path}
-            type="button"
-            onClick={() => navigate(t.path)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              active
-                ? 'bg-[var(--aurora-primary)] text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
-            }`}
-          >
-            {t.label}
-            {t.badge !== undefined && (
-              <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                  active ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
-                }`}
-              >
-                {t.badge}
-              </span>
-            )}
-          </button>
-        );
-      })}
+        { label: tr('Order List', 'Liste commandes', 'Lista de pedidos', 'Bestellliste'), path: '/apps/ecommerce/admin/order-list', allowed: canRead('sales') },
+        { label: tr('Order Details', 'Détails commande', 'Detalles del pedido', 'Bestelldetails'), path: '/apps/ecommerce/admin/order', allowed: canRead('sales') },
+        { label: tr('Create Order', 'Créer commande', 'Crear pedido', 'Bestellung anlegen'), path: '/apps/ecommerce/admin/create-order', allowed: can('create', 'sales') },
+        { label: tr('Refunds', 'Remboursements', 'Reembolsos', 'Erstattungen'), path: '/apps/ecommerce/admin/refund', allowed: canRead('sales') },
+        { label: tr('Invoice List', 'Liste factures', 'Lista de facturas', 'Rechnungsliste'), path: '/apps/ecommerce/admin/invoice-list', allowed: canRead('sales') },
+        { label: tr('Invoice View', 'Aperçu facture', 'Vista de factura', 'Rechnungsansicht'), path: '/apps/ecommerce/admin/invoice', allowed: canRead('sales') },
+      ]
+        .filter((t) => t.allowed)
+        .map((t) => {
+          const active = `/apps/ecommerce/admin/${subRoute}` === t.path;
+          return (
+            <button
+              key={t.path}
+              type="button"
+              onClick={() => navigate(t.path)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                active
+                  ? 'bg-[var(--aurora-primary)] text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+              }`}
+            >
+              {t.label}
+              {t.badge !== undefined && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                    active ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {t.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
     </div>
   );
 
@@ -440,13 +446,15 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                 )}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => navigate('/apps/ecommerce/admin/create-order')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
-            >
-              <Plus className="w-3.5 h-3.5" /> {tr('Create Order', 'Créer une commande', 'Crear pedido', 'Bestellung anlegen')}
-            </button>
+            <Can I="create" a="sales">
+              <button
+                type="button"
+                onClick={() => navigate('/apps/ecommerce/admin/create-order')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" /> {tr('Create Order', 'Créer une commande', 'Crear pedido', 'Bestellung anlegen')}
+              </button>
+            </Can>
           </div>
           <div className="overflow-x-auto border border-[var(--aurora-border)] rounded-xl">
             <table className="w-full text-left border-collapse">
@@ -476,36 +484,42 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                     <td className="py-3 px-4 tabular-nums">{o.items}</td>
                     <td className="py-3 px-4 font-semibold tabular-nums">{formatCurrency(o.total)}</td>
                     <td className="py-3 px-4">
-                      <select
-                        aria-label={`${tr('Order status for', 'Statut de la commande', 'Estado del pedido', 'Bestellstatus für')} ${o.id}`}
-                        value={o.status}
-                        onChange={(e) => {
-                          const nextStatus = e.target.value as typeof o.status;
-                          updateOrderStatus(o.id, nextStatus);
-                          showToast(
-                            nextStatus === 'Cancelled' && o.lineItems?.length
-                              ? tr(
-                                  `Order ${o.id} cancelled & stock restored`,
-                                  `Commande ${o.id} annulée & stock réintégré`,
-                                  `Pedido ${o.id} cancelado y stock restaurado`,
-                                  `Bestellung ${o.id} storniert & Bestand zurückgebucht`
-                                )
-                              : tr(
-                                  `Order ${o.id} updated`,
-                                  `Commande ${o.id} mise à jour`,
-                                  `Pedido ${o.id} actualizado`,
-                                  `Bestellung ${o.id} aktualisiert`
-                                )
-                          );
-                        }}
-                        className="px-2.5 py-1 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-medium"
+                      <Can
+                        I="update"
+                        a="sales"
+                        fallback={<span className="font-semibold">{translateToken(o.status, lang)}</span>}
                       >
-                        <option value="Pending">{translateToken('Pending', lang)}</option>
-                        <option value="Processing">{translateToken('Processing', lang)}</option>
-                        <option value="Shipped">{translateToken('Shipped', lang)}</option>
-                        <option value="Delivered">{translateToken('Delivered', lang)}</option>
-                        <option value="Cancelled">{translateToken('Cancelled', lang)}</option>
-                      </select>
+                        <select
+                          aria-label={`${tr('Order status for', 'Statut de la commande', 'Estado del pedido', 'Bestellstatus für')} ${o.id}`}
+                          value={o.status}
+                          onChange={(e) => {
+                            const nextStatus = e.target.value as typeof o.status;
+                            updateOrderStatus(o.id, nextStatus);
+                            showToast(
+                              nextStatus === 'Cancelled' && o.lineItems?.length
+                                ? tr(
+                                    `Order ${o.id} cancelled & stock restored`,
+                                    `Commande ${o.id} annulée & stock réintégré`,
+                                    `Pedido ${o.id} cancelado y stock restaurado`,
+                                    `Bestellung ${o.id} storniert & Bestand zurückgebucht`
+                                  )
+                                : tr(
+                                    `Order ${o.id} updated`,
+                                    `Commande ${o.id} mise à jour`,
+                                    `Pedido ${o.id} actualizado`,
+                                    `Bestellung ${o.id} aktualisiert`
+                                  )
+                            );
+                          }}
+                          className="px-2.5 py-1 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-medium"
+                        >
+                          <option value="Pending">{translateToken('Pending', lang)}</option>
+                          <option value="Processing">{translateToken('Processing', lang)}</option>
+                          <option value="Shipped">{translateToken('Shipped', lang)}</option>
+                          <option value="Delivered">{translateToken('Delivered', lang)}</option>
+                          <option value="Cancelled">{translateToken('Cancelled', lang)}</option>
+                        </select>
+                      </Can>
                     </td>
                   </tr>
                 ))}
@@ -676,36 +690,42 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                   </div>
                 </div>
                 {rf.status === 'Pending' ? (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRefunds((prev) => prev.map((x) => (x.id === rf.id ? { ...x, status: 'Approved' } : x)));
-                        restoreOrderStock(rf.orderId, `Refund ${rf.id} approved`);
-                        showToast(
-                          tr(
-                            `Refund ${rf.id} approved & stock restored`,
-                            `Remboursement ${rf.id} approuvé & stock réintégré`,
-                            `Reembolso ${rf.id} aprobado y stock restaurado`,
-                            `Erstattung ${rf.id} genehmigt & Bestand zurückgebucht`
-                          )
-                        );
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
-                    >
-                      {tr('Approve Refund', 'Approuver', 'Aprobar reembolso', 'Genehmigen')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRefunds((prev) => prev.map((x) => (x.id === rf.id ? { ...x, status: 'Declined' } : x)));
-                        showToast(tr(`Refund ${rf.id} declined`, `Remboursement ${rf.id} refusé`, `Reembolso ${rf.id} rechazado`, `Erstattung ${rf.id} abgelehnt`));
-                      }}
-                      className="px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold"
-                    >
-                      {tr('Decline', 'Refuser', 'Rechazar', 'Ablehnen')}
-                    </button>
-                  </div>
+                  <Can
+                    I="update"
+                    a="sales"
+                    fallback={<span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 text-xs font-semibold">{translateToken(rf.status, lang)}</span>}
+                  >
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRefunds((prev) => prev.map((x) => (x.id === rf.id ? { ...x, status: 'Approved' } : x)));
+                          restoreOrderStock(rf.orderId, `Refund ${rf.id} approved`);
+                          showToast(
+                            tr(
+                              `Refund ${rf.id} approved & stock restored`,
+                              `Remboursement ${rf.id} approuvé & stock réintégré`,
+                              `Reembolso ${rf.id} aprobado y stock restaurado`,
+                              `Erstattung ${rf.id} genehmigt & Bestand zurückgebucht`
+                            )
+                          );
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                      >
+                        {tr('Approve Refund', 'Approuver', 'Aprobar reembolso', 'Genehmigen')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRefunds((prev) => prev.map((x) => (x.id === rf.id ? { ...x, status: 'Declined' } : x)));
+                          showToast(tr(`Refund ${rf.id} declined`, `Remboursement ${rf.id} refusé`, `Reembolso ${rf.id} rechazado`, `Erstattung ${rf.id} abgelehnt`));
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold"
+                      >
+                        {tr('Decline', 'Refuser', 'Rechazar', 'Ablehnen')}
+                      </button>
+                    </div>
+                  </Can>
                 ) : (
                   <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">{translateToken(rf.status, lang)}</span>
                 )}
@@ -821,29 +841,35 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
               <AlertTriangle className="w-3.5 h-3.5" />
               {tr('Low Stock', 'Alertes', 'Alertas', 'Warnungen')} ({alertCount})
             </button>
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              <Download className="w-3.5 h-3.5" />
-              {tr('Export CSV', 'Exporter CSV', 'Exportar CSV', 'CSV-Export')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setCsvDrawerOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              {tr('Import CSV', 'Importer CSV', 'Importar CSV', 'CSV-Import')}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/apps/ecommerce/admin/product-listing')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
-            >
-              <Plus className="w-3.5 h-3.5" /> {tr('Add Product', 'Ajouter un produit', 'Añadir producto', 'Produkt hinzufügen')}
-            </button>
+            <Can I="export" a="analytics">
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {tr('Export CSV', 'Exporter CSV', 'Exportar CSV', 'CSV-Export')}
+              </button>
+            </Can>
+            <Can I="adjust_stock" a="products">
+              <button
+                type="button"
+                onClick={() => setCsvDrawerOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                {tr('Import CSV', 'Importer CSV', 'Importar CSV', 'CSV-Import')}
+              </button>
+            </Can>
+            <Can I="create" a="products">
+              <button
+                type="button"
+                onClick={() => navigate('/apps/ecommerce/admin/product-listing')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
+              >
+                <Plus className="w-3.5 h-3.5" /> {tr('Add Product', 'Ajouter un produit', 'Añadir producto', 'Produkt hinzufügen')}
+              </button>
+            </Can>
           </div>
         </div>
 
@@ -940,47 +966,57 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                     </td>
                     <td className="py-3 px-4">
                       <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          aria-label={`${tr('Decrease stock for', 'Réduire le stock de', 'Reducir stock de', 'Bestand verringern für')} ${p.name}`}
-                          onClick={() => {
-                            adjustProductStock(p.id, -1, {
-                              type: 'Adjustment',
-                              warehouse: 'Kinshasa',
-                              reason: tr('Inline adjustment (-1)', 'Ajustement direct (-1)', 'Ajuste directo (-1)', 'Direktkorrektur (-1)'),
-                            });
-                          }}
-                          disabled={p.stock <= 0}
-                          className="w-6 h-6 rounded border border-[var(--aurora-border)] font-bold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35"
-                        >
-                          −
-                        </button>
+                        <Can I="adjust_stock" a="products">
+                          <button
+                            type="button"
+                            aria-label={`${tr('Decrease stock for', 'Réduire le stock de', 'Reducir stock de', 'Bestand verringern für')} ${p.name}`}
+                            onClick={() => {
+                              adjustProductStock(p.id, -1, {
+                                type: 'Adjustment',
+                                warehouse: 'Kinshasa',
+                                reason: tr('Inline adjustment (-1)', 'Ajustement direct (-1)', 'Ajuste directo (-1)', 'Direktkorrektur (-1)'),
+                              });
+                            }}
+                            disabled={p.stock <= 0}
+                            className="w-6 h-6 rounded border border-[var(--aurora-border)] font-bold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35"
+                          >
+                            −
+                          </button>
+                        </Can>
                         <span className="w-9 text-center font-bold tabular-nums">{p.stock}</span>
-                        <button
-                          type="button"
-                          aria-label={`${tr('Increase stock for', 'Augmenter le stock de', 'Aumentar stock de', 'Bestand erhöhen für')} ${p.name}`}
-                          onClick={() => {
-                            adjustProductStock(p.id, 1, {
-                              type: 'Adjustment',
-                              warehouse: 'Kinshasa',
-                              reason: tr('Inline adjustment (+1)', 'Ajustement direct (+1)', 'Ajuste directo (+1)', 'Direktkorrektur (+1)'),
-                            });
-                          }}
-                          className="w-6 h-6 rounded border border-[var(--aurora-border)] font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
-                        >
-                          +
-                        </button>
+                        <Can I="adjust_stock" a="products">
+                          <button
+                            type="button"
+                            aria-label={`${tr('Increase stock for', 'Augmenter le stock de', 'Aumentar stock de', 'Bestand erhöhen für')} ${p.name}`}
+                            onClick={() => {
+                              adjustProductStock(p.id, 1, {
+                                type: 'Adjustment',
+                                warehouse: 'Kinshasa',
+                                reason: tr('Inline adjustment (+1)', 'Ajustement direct (+1)', 'Ajuste directo (+1)', 'Direktkorrektur (+1)'),
+                              });
+                            }}
+                            className="w-6 h-6 rounded border border-[var(--aurora-border)] font-bold hover:bg-slate-100 dark:hover:bg-slate-800"
+                          >
+                            +
+                          </button>
+                        </Can>
                       </div>
                     </td>
                     <td className="py-3 px-4 text-center">
-                      <input
-                        type="number"
-                        min={0}
-                        aria-label={`${tr('Reorder threshold for', 'Seuil d’alerte pour', 'Umbral para', 'Meldebestand für')} ${p.name}`}
-                        value={threshold}
-                        onChange={(e) => updateProductThreshold(p.id, Number(e.target.value) || 0)}
-                        className="w-14 px-2 py-1 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-center tabular-nums text-xs"
-                      />
+                      <Can
+                        I="update"
+                        a="products"
+                        fallback={<span className="tabular-nums font-medium text-slate-600 dark:text-slate-300">{threshold}</span>}
+                      >
+                        <input
+                          type="number"
+                          min={0}
+                          aria-label={`${tr('Reorder threshold for', 'Seuil d’alerte pour', 'Umbral para', 'Meldebestand für')} ${p.name}`}
+                          value={threshold}
+                          onChange={(e) => updateProductThreshold(p.id, Number(e.target.value) || 0)}
+                          className="w-14 px-2 py-1 rounded border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-center tabular-nums text-xs"
+                        />
+                      </Can>
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-2">
@@ -996,15 +1032,17 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                           {translateToken(p.stockStatus, lang)}
                         </span>
                         {p.stockStatus !== 'In Stock' && (
-                          <button
-                            type="button"
-                            onClick={() => navigate('/apps/ecommerce/admin/purchase-orders')}
-                            title={tr('Restock via Purchase Order', 'Réapprovisionner', 'Reponer', 'Nachbestellen')}
-                            aria-label={`${tr('Restock', 'Réapprovisionner', 'Reponer', 'Nachbestellen')} ${p.name}`}
-                            className="p-1 rounded-md text-[var(--aurora-primary)] hover:bg-[var(--aurora-primary-soft)]"
-                          >
-                            <PackagePlus className="w-3.5 h-3.5" />
-                          </button>
+                          <Can I="create" a="vendors">
+                            <button
+                              type="button"
+                              onClick={() => navigate('/apps/ecommerce/admin/purchase-orders')}
+                              title={tr('Restock via Purchase Order', 'Réapprovisionner', 'Reponer', 'Nachbestellen')}
+                              aria-label={`${tr('Restock', 'Réapprovisionner', 'Reponer', 'Nachbestellen')} ${p.name}`}
+                              className="p-1 rounded-md text-[var(--aurora-primary)] hover:bg-[var(--aurora-primary-soft)]"
+                            >
+                              <PackagePlus className="w-3.5 h-3.5" />
+                            </button>
+                          </Can>
                         )}
                       </div>
                     </td>

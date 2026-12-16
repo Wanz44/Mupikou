@@ -15,7 +15,12 @@ export type SyncEntity =
   | 'projects'
   | 'payroll'
   | 'notifications'
-  | 'emails';
+  | 'emails'
+  | 'roles'
+  | 'employees'
+  | 'auditLogs'
+  | 'manufacturingOrders'
+  | 'accountingEntries';
 
 export interface PendingSyncOp {
   id: string;
@@ -55,6 +60,11 @@ export interface WorkspaceSnapshot {
   payroll: unknown[];
   notifications: unknown[];
   emails: unknown[];
+  roles?: unknown[];
+  employees?: unknown[];
+  auditLogs?: unknown[];
+  manufacturingOrders?: unknown[];
+  accountingEntries?: unknown[];
 }
 
 export const DEFAULT_SYNC_META: SyncMeta = {
@@ -164,6 +174,15 @@ export function mergeConflictingSnapshots<T extends WorkspaceSnapshot>(
     payroll: mergeArrayById(local.payroll, remote.payroll),
     notifications: mergeArrayById(local.notifications, remote.notifications),
     emails: mergeArrayById(local.emails, remote.emails),
+    ...(local.roles || remote.roles ? { roles: mergeArrayById(local.roles || [], remote.roles) } : {}),
+    ...(local.employees || remote.employees ? { employees: mergeArrayById(local.employees || [], remote.employees) } : {}),
+    ...(local.auditLogs || remote.auditLogs ? { auditLogs: mergeArrayById(local.auditLogs || [], remote.auditLogs) } : {}),
+    ...(local.manufacturingOrders || remote.manufacturingOrders
+      ? { manufacturingOrders: mergeArrayById(local.manufacturingOrders || [], remote.manufacturingOrders) }
+      : {}),
+    ...(local.accountingEntries || remote.accountingEntries
+      ? { accountingEntries: mergeArrayById(local.accountingEntries || [], remote.accountingEntries) }
+      : {}),
   };
 }
 
@@ -214,6 +233,11 @@ export function reconcileWorkspaceState<T extends WorkspaceSnapshot>(params: {
       ...(Array.isArray(remote.payroll) ? { payroll: remote.payroll } : {}),
       ...(Array.isArray(remote.notifications) ? { notifications: remote.notifications } : {}),
       ...(Array.isArray(remote.emails) ? { emails: remote.emails } : {}),
+      ...(Array.isArray(remote.roles) ? { roles: remote.roles } : {}),
+      ...(Array.isArray(remote.employees) ? { employees: remote.employees } : {}),
+      ...(Array.isArray(remote.auditLogs) ? { auditLogs: remote.auditLogs } : {}),
+      ...(Array.isArray(remote.manufacturingOrders) ? { manufacturingOrders: remote.manufacturingOrders } : {}),
+      ...(Array.isArray(remote.accountingEntries) ? { accountingEntries: remote.accountingEntries } : {}),
     };
     return {
       source: 'remote',

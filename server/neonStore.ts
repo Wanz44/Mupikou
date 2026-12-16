@@ -16,6 +16,11 @@ export const WORKSPACE_SNAPSHOT_KEYS = [
   'payroll',
   'notifications',
   'emails',
+  'roles',
+  'employees',
+  'auditLogs',
+  'manufacturingOrders',
+  'accountingEntries',
 ] as const;
 
 export type WorkspaceSnapshotKey = (typeof WORKSPACE_SNAPSHOT_KEYS)[number];
@@ -202,6 +207,44 @@ async function ensureNeonSchema(): Promise<NeonQueryFunction<false, false> | nul
       ALTER TABLE mupikou_sync_logs
       ADD COLUMN IF NOT EXISTS actor_user_id TEXT NOT NULL DEFAULT ''
     `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS mupikou_roles (
+        id TEXT NOT NULL,
+        company_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (company_id, id)
+      )
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS mupikou_permissions (
+        id TEXT PRIMARY KEY,
+        module TEXT NOT NULL,
+        action TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT ''
+      )
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS mupikou_role_permissions (
+        company_id TEXT NOT NULL,
+        role_id TEXT NOT NULL,
+        permission_id TEXT NOT NULL,
+        PRIMARY KEY (company_id, role_id, permission_id)
+      )
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS mupikou_audit_logs (
+        id TEXT PRIMARY KEY,
+        company_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        user_name TEXT NOT NULL,
+        action TEXT NOT NULL,
+        module TEXT NOT NULL,
+        details TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
   })().catch((err) => {
     schemaReadyPromise = null;
     throw err;
@@ -209,6 +252,36 @@ async function ensureNeonSchema(): Promise<NeonQueryFunction<false, false> | nul
 
   await schemaReadyPromise;
   return sql;
+}
+
+function hasAdminMutationPrivilege(
+  claims: SessionTokenPayload,
+  existingSnapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>> | null | undefined
+): boolean {
+  if (claims.role === 'owner' || claims.rbacRoleId === 'role_admin') return true;
+  if (!existingSnapshot || !Array.isArray(existingSnapshot.roles)) return false;
+  const targetRoleId = claims.rbacRoleId || 'role_sales';
+  const roleRow = existingSnapshot.roles.find(
+    (r): r is { id?: unknown; permissionIds?: unknown } =>
+      Boolean(r && typeof r === 'object' && (r as { id?: unknown }).id === targetRoleId)
+  );
+  if (!roleRow || !Array.isArray(roleRow.permissionIds)) return false;
+  return (
+    roleRow.permissionIds.includes('admin:update') ||
+    roleRow.permissionIds.includes('admin:create')
+  );
+}
+
+function didRbacConfigChange(
+  existingSnapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>> | null | undefined,
+  incomingSnapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>>
+): boolean {
+  if (!existingSnapshot) return false;
+  const prevRoles = JSON.stringify(existingSnapshot.roles || []);
+  const nextRoles = JSON.stringify(incomingSnapshot.roles ?? existingSnapshot.roles ?? []);
+  const prevEmps = JSON.stringify(existingSnapshot.employees || []);
+  const nextEmps = JSON.stringify(incomingSnapshot.employees ?? existingSnapshot.employees ?? []);
+  return prevRoles !== nextRoles || prevEmps !== nextEmps;
 }
 
 export async function getHealthStatus() {
@@ -352,6 +425,16 @@ export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: 
       if (existing.companyId !== claims.companyId) {
         return { ok: false as const, status: 403 as const, error: 'Access denied for this company workspace.' };
       }
+      if (
+        didRbacConfigChange(existing.snapshot, input.snapshot) &&
+        !hasAdminMutationPrivilege(claims, existing.snapshot)
+      ) {
+        return {
+          ok: false as const,
+          status: 403 as const,
+          error: 'RBAC denied: admin:update permission is required to modify roles or employees.',
+        };
+      }
       if (existing.version !== expectedBase) {
         return {
           ok: false as const,
@@ -417,6 +500,25 @@ export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: 
       version: Math.max(1, expectedBase + 1),
       appliedOperations: ops.length,
     };
+  }
+
+  if (claims.role === 'member' && claims.rbacRoleId !== 'role_admin') {
+    const precheckRows = (await sql`
+      SELECT company_id, snapshot
+      FROM mupikou_workspaces
+      WHERE workspace_id = ${workspaceId}
+      LIMIT 1
+    `) as Array<{ company_id: string; snapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>> }>;
+    const pre = precheckRows[0];
+    if (pre && pre.company_id === claims.companyId) {
+      if (didRbacConfigChange(pre.snapshot, input.snapshot) && !hasAdminMutationPrivilege(claims, pre.snapshot)) {
+        return {
+          ok: false as const,
+          status: 403 as const,
+          error: 'RBAC denied: admin:update permission is required to modify roles or employees.',
+        };
+      }
+    }
   }
 
   const snapshotJson = JSON.stringify(input.snapshot);
@@ -500,6 +602,62 @@ export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: 
       VALUES (${op.id}, ${workspaceId}, ${claims.companyId}, ${claims.sub}, ${op.entity}, ${op.action}, ${op.summary}, ${op.timestamp})
       ON CONFLICT (id) DO NOTHING
     `;
+  }
+
+  // Mirror normalized RBAC roles & AuditLogs into SQL tables for relational audit queries
+  if (Array.isArray(input.snapshot.roles)) {
+    for (const rawRole of input.snapshot.roles.slice(0, 50)) {
+      if (!rawRole || typeof rawRole !== 'object') continue;
+      const roleObj = rawRole as { id?: unknown; name?: unknown; descriptionFr?: unknown; permissionIds?: unknown };
+      const roleId = typeof roleObj.id === 'string' ? roleObj.id.slice(0, 64) : '';
+      const roleName = typeof roleObj.name === 'string' ? roleObj.name.slice(0, 80) : '';
+      if (!roleId || !roleName) continue;
+      await sql`
+        INSERT INTO mupikou_roles (id, company_id, name, description, updated_at)
+        VALUES (${roleId}, ${claims.companyId}, ${roleName}, ${String(roleObj.descriptionFr || '').slice(0, 240)}, NOW())
+        ON CONFLICT (company_id, id) DO UPDATE
+        SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW()
+      `;
+      if (Array.isArray(roleObj.permissionIds)) {
+        for (const pId of roleObj.permissionIds.slice(0, 80)) {
+          if (typeof pId !== 'string') continue;
+          await sql`
+            INSERT INTO mupikou_role_permissions (company_id, role_id, permission_id)
+            VALUES (${claims.companyId}, ${roleId}, ${pId.slice(0, 80)})
+            ON CONFLICT (company_id, role_id, permission_id) DO NOTHING
+          `;
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(input.snapshot.auditLogs)) {
+    for (const rawLog of input.snapshot.auditLogs.slice(0, 50)) {
+      if (!rawLog || typeof rawLog !== 'object') continue;
+      const logObj = rawLog as {
+        id?: unknown;
+        userId?: unknown;
+        userName?: unknown;
+        action?: unknown;
+        module?: unknown;
+        details?: unknown;
+      };
+      const logId = typeof logObj.id === 'string' ? `${claims.companyId}_${logObj.id}`.slice(0, 96) : '';
+      if (!logId) continue;
+      await sql`
+        INSERT INTO mupikou_audit_logs (id, company_id, user_id, user_name, action, module, details)
+        VALUES (
+          ${logId},
+          ${claims.companyId},
+          ${String(logObj.userId || claims.sub).slice(0, 64)},
+          ${String(logObj.userName || claims.name).slice(0, 100)},
+          ${String(logObj.action || 'update').slice(0, 64)},
+          ${String(logObj.module || 'admin').slice(0, 40)},
+          ${String(logObj.details || '').slice(0, 300)}
+        )
+        ON CONFLICT (id) DO NOTHING
+      `;
+    }
   }
 
   return {

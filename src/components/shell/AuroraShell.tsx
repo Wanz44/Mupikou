@@ -48,8 +48,15 @@ import {
   Check,
   LogOut,
   User,
+  Factory,
+  Landmark,
 } from 'lucide-react';
-import { AURORA_NAV_SECTIONS, flattenNavItems, type NavItem } from '../../data/navigation';
+import {
+  AURORA_NAV_SECTIONS,
+  filterNavSectionsByPermission,
+  flattenNavItems,
+  type NavItem,
+} from '../../data/navigation';
 import { ASSETS } from '../../data/seedData';
 import { useAurora } from '../../context/AuroraContext';
 import { translateNavLabel, translateNotification, translateSectionTitle } from '../../utils/i18n';
@@ -95,6 +102,8 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Component,
   History,
   GitBranch,
+  Factory,
+  Landmark,
 };
 
 function AuroraBrandLogo() {
@@ -241,6 +250,12 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
     authUser,
     isAuthenticated,
     logoutCompany,
+    canRead,
+    activeEmployee,
+    activeRole,
+    employees,
+    roles,
+    switchActiveEmployee,
   } = useAurora();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -251,7 +266,11 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
   const [searchQuery, setSearchQuery] = useState('');
   const topbarRef = useRef<HTMLDivElement>(null);
 
-  const flatPages = useMemo(() => flattenNavItems(), []);
+  const visibleSections = useMemo(
+    () => filterNavSectionsByPermission(AURORA_NAV_SECTIONS, canRead),
+    [canRead]
+  );
+  const flatPages = useMemo(() => flattenNavItems(visibleSections), [visibleSections]);
   const filteredPages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return flatPages.slice(0, 14);
@@ -391,9 +410,10 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
           {showTopnavLinks && (
             <nav aria-label="Primary top navigation" className="hidden lg:flex items-center gap-1">
               {topCategories.map((cat) => {
-                const section = AURORA_NAV_SECTIONS.find((s) => s.id === cat.sectionId);
+                const section = visibleSections.find((s) => s.id === cat.sectionId);
+                if (!section) return null;
                 const isOpen = openTopMenu === cat.key;
-                const isActiveCat = section?.items.some(
+                const isActiveCat = section.items.some(
                   (it) => it.path === currentPath || it.children?.some((c) => c.path === currentPath)
                 );
                 return (
@@ -645,19 +665,40 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
               />
             </button>
             {profileOpen && (
-              <div className="absolute right-0 mt-2 w-60 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-2 shadow-lg z-40">
+              <div className="absolute right-0 mt-2 w-72 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-2 shadow-lg z-40">
                 <div className="px-3 py-2 border-b border-[var(--aurora-border)] mb-1">
                   <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                    {authUser?.name || 'Captain'}
+                    {authUser?.name || activeEmployee.name}
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {authUser?.email || 'captain@mupikou.io'}
+                    {authUser?.email || activeEmployee.email}
                   </div>
-                  {authUser?.companyName && (
-                    <div className="text-[11px] font-semibold text-[var(--aurora-primary)] truncate mt-0.5">
-                      {authUser.companyName}
-                    </div>
-                  )}
+                  <div className="text-[11px] font-semibold text-[var(--aurora-primary)] truncate mt-0.5">
+                    {activeRole.name} · {authUser?.companyName || activeEmployee.department}
+                  </div>
+                </div>
+                <div className="px-3 py-1.5 border-b border-[var(--aurora-border)] mb-1">
+                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                    {tr('Active ERP Role View', 'Vue Rôle ERP active', 'Vista de Rol ERP', 'Aktive ERP-Rolle')}
+                  </label>
+                  <select
+                    aria-label={tr('Switch active employee role', 'Changer le rôle employé actif', 'Cambiar rol', 'Rolle wechseln')}
+                    value={activeEmployee.id}
+                    onChange={(e) => {
+                      switchActiveEmployee(e.target.value);
+                      setProfileOpen(false);
+                    }}
+                    className="w-full px-2 py-1 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-medium text-slate-700 dark:text-slate-200"
+                  >
+                    {employees.map((emp) => {
+                      const r = roles.find((role) => role.id === emp.roleId);
+                      return (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.name} ({r?.name || emp.roleId})
+                        </option>
+                      );
+                    })}
+                  </select>
                 </div>
                 <button
                   type="button"
@@ -712,7 +753,7 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
             }`}
           >
             <div className="flex-1 overflow-y-auto px-3 py-5 space-y-6 sticky top-16 max-h-[calc(100vh-4rem)]">
-              {AURORA_NAV_SECTIONS.map((section) => (
+              {visibleSections.map((section) => (
                 <div key={section.id}>
                   {!isSlim && (
                     <div className="px-3 mb-2 text-[11px] font-semibold tracking-wider text-slate-400 dark:text-slate-500">
@@ -775,7 +816,7 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
                 </div>
               </div>
               <div className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-                {AURORA_NAV_SECTIONS.map((section) => (
+                {visibleSections.map((section) => (
                   <div key={section.id}>
                     <div className="px-3 mb-1.5 text-[11px] font-semibold tracking-wider text-slate-400">
                       {translateSectionTitle(section.title, settings.language)}
