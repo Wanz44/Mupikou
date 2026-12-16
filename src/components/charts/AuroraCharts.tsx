@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 
 export function MiniSparkline({
   data,
@@ -303,83 +305,320 @@ export function GroupedBarChart({
   );
 }
 
+export interface WorldClientPoint {
+  name: string;
+  clients: string;
+  lat: number;
+  lng: number;
+  x?: number;
+  y?: number;
+}
+
+function formatGpsCoord(lat: number, lng: number): string {
+  const latDir = lat >= 0 ? 'N' : 'S';
+  const lngDir = lng >= 0 ? 'E' : 'W';
+  return `${Math.abs(lat).toFixed(4)}° ${latDir}, ${Math.abs(lng).toFixed(4)}° ${lngDir}`;
+}
+
 export function WorldClientsMap({
   highlightedCountries,
   clientsSuffix = 'clients',
   formatCountry = (name: string) => name,
+  isDark = false,
+  selectedCountryName = null,
+  onSelectCountry,
+  labels,
 }: {
-  highlightedCountries: { name: string; clients: string; x: number; y: number }[];
+  highlightedCountries: WorldClientPoint[];
   clientsSuffix?: string;
   formatCountry?: (name: string) => string;
+  isDark?: boolean;
+  selectedCountryName?: string | null;
+  onSelectCountry?: (name: string | null) => void;
+  labels?: {
+    street: string;
+    satellite: string;
+    reset: string;
+    locate: string;
+    gpsUnavailable: string;
+  };
 }) {
-  const [selected, setSelected] = useState<string | null>(null);
-  const [zoom, setZoom] = useState(1);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const userMarkerRef = useRef<L.CircleMarker | null>(null);
+
+  const [layerMode, setLayerMode] = useState<'street' | 'satellite'>('street');
+  const [cursorCoords, setCursorCoords] = useState<{ lat: number; lng: number }>({ lat: 18.0, lng: 15.0 });
+  const [activePoint, setActivePoint] = useState<WorldClientPoint | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<string | null>(null);
+
+  const copy = labels || {
+    street: 'GPS Map',
+    satellite: 'Satellite',
+    reset: 'Global View',
+    locate: 'My GPS',
+    gpsUnavailable: 'GPS unavailable',
+  };
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || mapRef.current) return;
+
+    const map = L.map(el, {
+      center: [20, 12],
+      zoom: 2,
+      minZoom: 1,
+      maxZoom: 18,
+      worldCopyJump: true,
+      zoomControl: false,
+      attributionControl: true,
+    });
+
+    map.attributionControl.setPrefix(false);
+
+    const markersGroup = L.layerGroup().addTo(map);
+    markersLayerRef.current = markersGroup;
+    mapRef.current = map;
+
+    map.on('mousemove', (ev: L.LeafletMouseEvent) => {
+      setCursorCoords({ lat: ev.latlng.lat, lng: ev.latlng.lng });
+    });
+
+    const resizeObserver = new ResizeObserver(() => {
+      map.invalidateSize();
+    });
+    resizeObserver.observe(el);
+
+    return () => {
+      resizeObserver.disconnect();
+      map.remove();
+      mapRef.current = null;
+      tileLayerRef.current = null;
+      markersLayerRef.current = null;
+      userMarkerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+      tileLayerRef.current = null;
+    }
+
+    const url =
+      layerMode === 'satellite'
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+    const attribution =
+      layerMode === 'satellite'
+        ? 'Esri World Imagery'
+        : '&copy; OpenStreetMap contributors';
+
+    const layer = L.tileLayer(url, {
+      attribution,
+      maxZoom: 18,
+    }).addTo(map);
+
+    const tilePane = map.getPane('tilePane');
+    if (tilePane) {
+      tilePane.style.filter =
+        layerMode === 'street' && isDark
+          ? 'invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%)'
+          : '';
+    }
+
+    tileLayerRef.current = layer;
+  }, [layerMode, isDark]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const group = markersLayerRef.current;
+    if (!map || !group) return;
+
+    group.clearLayers();
+
+    for (const c of highlightedCountries) {
+      const isSelected = selectedCountryName === c.name || activePoint?.name === c.name;
+
+      L.circleMarker([c.lat, c.lng], {
+        radius: isSelected ? 14 : 10,
+        color: '#2563EB',
+        weight: 1.5,
+        opacity: 0.45,
+        fillColor: '#3B82F6',
+        fillOpacity: 0.2,
+      }).addTo(group);
+
+      const pin = L.circleMarker([c.lat, c.lng], {
+        radius: isSelected ? 6.5 : 5,
+        color: '#FFFFFF',
+        weight: 2,
+        fillColor: isSelected ? '#10B981' : '#2563EB',
+        fillOpacity: 1,
+      }).addTo(group);
+
+      pin.on('click', () => {
+        setActivePoint(c);
+        setCursorCoords({ lat: c.lat, lng: c.lng });
+        onSelectCountry?.(c.name);
+        map.flyTo([c.lat, c.lng], Math.max(map.getZoom(), 4), { duration: 0.7 });
+      });
+
+      pin.on('mouseover', () => {
+        setActivePoint(c);
+        setCursorCoords({ lat: c.lat, lng: c.lng });
+      });
+    }
+  }, [highlightedCountries, selectedCountryName, activePoint?.name, onSelectCountry]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !selectedCountryName) return;
+    const match = highlightedCountries.find((c) => c.name === selectedCountryName);
+    if (match) {
+      setActivePoint(match);
+      setCursorCoords({ lat: match.lat, lng: match.lng });
+      map.flyTo([match.lat, match.lng], Math.max(map.getZoom(), 4), { duration: 0.7 });
+    }
+  }, [selectedCountryName, highlightedCountries]);
+
+  const handleZoomIn = () => {
+    mapRef.current?.zoomIn();
+  };
+
+  const handleZoomOut = () => {
+    mapRef.current?.zoomOut();
+  };
+
+  const handleResetView = () => {
+    setActivePoint(null);
+    onSelectCountry?.(null);
+    mapRef.current?.flyTo([20, 12], 2, { duration: 0.7 });
+  };
+
+  const handleLocateMe = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatus(copy.gpsUnavailable);
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        const map = mapRef.current;
+        if (!map) return;
+        setGpsStatus(null);
+        setCursorCoords({ lat: latitude, lng: longitude });
+        if (userMarkerRef.current) {
+          map.removeLayer(userMarkerRef.current);
+        }
+        userMarkerRef.current = L.circleMarker([latitude, longitude], {
+          radius: 7,
+          color: '#FFFFFF',
+          weight: 2,
+          fillColor: '#10B981',
+          fillOpacity: 1,
+        }).addTo(map);
+        map.flyTo([latitude, longitude], 11, { duration: 0.9 });
+      },
+      () => {
+        setGpsStatus(copy.gpsUnavailable);
+      },
+      { enableHighAccuracy: true, timeout: 6000 }
+    );
+  };
 
   return (
-    <div className="relative h-56 w-full overflow-hidden rounded-lg bg-slate-50/70 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-800">
-      <svg
-        viewBox="0 0 800 380"
-        className="w-full h-full transition-transform duration-200"
-        style={{ transform: `scale(${zoom})`, transformOrigin: 'center' }}
-      >
-        {/* Simplified clean vector continents matching Aurora world map */}
-        <g className="fill-slate-200 dark:fill-slate-700/80">
-          {/* North America */}
-          <path d="M90,65 L230,55 L265,95 L220,145 L180,175 L155,205 L130,190 L110,140 L75,110 Z" />
-          {/* Greenland */}
-          <path d="M275,28 L345,25 L360,65 L315,85 L280,65 Z" className="fill-blue-400 dark:fill-blue-500" />
-          {/* South America */}
-          <path d="M195,215 L250,220 L275,260 L255,320 L220,355 L200,315 L185,260 Z" />
-          {/* Europe */}
-          <path d="M365,65 L445,55 L465,95 L430,130 L375,125 L355,95 Z" />
-          {/* Africa */}
-          <path d="M365,145 L445,145 L480,195 L460,265 L420,310 L395,275 L385,220 L355,190 Z" />
-          {/* Asia */}
-          <path d="M460,55 L645,55 L695,105 L665,165 L595,195 L535,190 L485,155 L455,115 Z" />
-          {/* Australia */}
-          <path d="M615,245 L695,245 L710,295 L665,325 L615,300 Z" />
-        </g>
+    <div className="relative h-72 sm:h-80 w-full overflow-hidden rounded-xl bg-sky-50 dark:bg-slate-900 border border-[var(--aurora-border)]">
+      <div ref={containerRef} className="w-full h-full z-0" aria-label="Interactive global GPS map" />
 
-        {/* Highlighted client countries */}
-        <path d="M115,105 L195,105 L205,145 L145,155 L115,130 Z" className="fill-blue-500" />
-        <path d="M210,235 L255,240 L265,275 L230,295 L210,265 Z" className="fill-blue-500" />
-        <path d="M415,155 L445,155 L445,180 L415,180 Z" className="fill-blue-500" />
-        <path d="M545,125 L585,125 L580,175 L555,180 L540,150 Z" className="fill-blue-500" />
-        <path d="M670,105 L695,100 L692,135 L672,140 Z" className="fill-blue-500" />
-
-        {highlightedCountries.map((c) => (
-          <g
-            key={c.name}
-            className="cursor-pointer"
-            onMouseEnter={() => setSelected(`${formatCountry(c.name)}: ${c.clients} ${clientsSuffix}`)}
-            onMouseLeave={() => setSelected(null)}
-          >
-            <circle cx={c.x} cy={c.y} r="7" className="fill-blue-600/25" />
-            <circle cx={c.x} cy={c.y} r="3.5" className="fill-blue-600 stroke-white" strokeWidth="1.2" />
-          </g>
-        ))}
-      </svg>
-
-      {selected && (
-        <div className="absolute top-2.5 left-3 rounded-md bg-slate-900 text-white px-2.5 py-1 text-xs font-medium shadow">
-          {selected}
+      {/* Top Left: Selected Hub / Live GPS Readout */}
+      <div className="pointer-events-none absolute top-2.5 left-2.5 z-[400] flex flex-col gap-1.5 max-w-[75%]">
+        <div className="rounded-lg bg-slate-900/90 text-white px-2.5 py-1.5 text-[11px] font-mono-num shadow-sm backdrop-blur-xs flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+          <span className="truncate">GPS: {formatGpsCoord(cursorCoords.lat, cursorCoords.lng)}</span>
         </div>
-      )}
+        {activePoint && (
+          <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-2.5 py-1.5 text-xs shadow-sm backdrop-blur-xs">
+            <div className="font-bold text-slate-900 dark:text-white">
+              {formatCountry(activePoint.name)} · {activePoint.clients} {clientsSuffix}
+            </div>
+            <div className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+              {formatGpsCoord(activePoint.lat, activePoint.lng)}
+            </div>
+          </div>
+        )}
+        {gpsStatus && (
+          <div className="rounded-md bg-amber-900/90 text-amber-100 px-2.5 py-1 text-[11px] font-medium shadow">
+            {gpsStatus}
+          </div>
+        )}
+      </div>
 
-      <div className="absolute bottom-2.5 left-2.5 flex flex-col border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 rounded-md overflow-hidden shadow-xs">
+      {/* Top Right: Map / Satellite + My GPS + Reset Controls */}
+      <div className="absolute top-2.5 right-2.5 z-[400] flex flex-wrap items-center justify-end gap-1.5">
+        <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 p-0.5 shadow-xs">
+          <button
+            type="button"
+            onClick={() => setLayerMode('street')}
+            className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+              layerMode === 'street'
+                ? 'bg-[var(--aurora-primary)] text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            {copy.street}
+          </button>
+          <button
+            type="button"
+            onClick={() => setLayerMode('satellite')}
+            className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+              layerMode === 'satellite'
+                ? 'bg-[var(--aurora-primary)] text-white'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            {copy.satellite}
+          </button>
+        </div>
+
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.15).toFixed(2))))}
+          onClick={handleLocateMe}
+          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shadow-xs"
+        >
+          {copy.locate}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleResetView}
+          className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shadow-xs"
+        >
+          {copy.reset}
+        </button>
+      </div>
+
+      {/* Bottom Left: Zoom Controls */}
+      <div className="absolute bottom-2.5 left-2.5 z-[400] flex flex-col border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 rounded-lg overflow-hidden shadow-xs">
+        <button
+          type="button"
+          onClick={handleZoomIn}
           aria-label="Zoom in map"
-          className="px-2 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border-b border-slate-200 dark:border-slate-700"
+          className="px-2.5 py-1 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border-b border-slate-200 dark:border-slate-700"
         >
           +
         </button>
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.max(0.9, Number((z - 0.15).toFixed(2))))}
+          onClick={handleZoomOut}
           aria-label="Zoom out map"
-          className="px-2 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+          className="px-2.5 py-1 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
         >
           −
         </button>

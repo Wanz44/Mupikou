@@ -69,14 +69,14 @@ const REVENUE_SERIES: Record<string, { labels: string[]; current: number[]; prev
 };
 
 const CLIENT_COUNTRIES = [
-  { name: 'Japan', clients: '44K', value: 44, x: 682, y: 120 },
-  { name: 'Greenland', clients: '41K', value: 41, x: 315, y: 55 },
-  { name: 'India', clients: '38K', value: 38, x: 562, y: 152 },
-  { name: 'Egypt', clients: '27K', value: 27, x: 430, y: 165 },
-  { name: 'Mexico', clients: '19K', value: 19, x: 158, y: 132 },
-  { name: 'Angola', clients: '13K', value: 13, x: 425, y: 235 },
-  { name: 'Colombia', clients: '11K', value: 11, x: 222, y: 235 },
-  { name: 'Finland', clients: '7K', value: 7, x: 432, y: 68 },
+  { name: 'Japan', clients: '44K', value: 44, lat: 36.2048, lng: 138.2529 },
+  { name: 'Greenland', clients: '41K', value: 41, lat: 71.7069, lng: -42.6043 },
+  { name: 'India', clients: '38K', value: 38, lat: 20.5937, lng: 78.9629 },
+  { name: 'Egypt', clients: '27K', value: 27, lat: 26.8206, lng: 30.8025 },
+  { name: 'Mexico', clients: '19K', value: 19, lat: 23.6345, lng: -102.5528 },
+  { name: 'Angola', clients: '13K', value: 13, lat: -11.2027, lng: 17.8739 },
+  { name: 'Colombia', clients: '11K', value: 11, lat: 4.5709, lng: -74.2973 },
+  { name: 'Finland', clients: '7K', value: 7, lat: 61.9241, lng: 25.7482 },
 ];
 
 export function EcommerceDashboard() {
@@ -90,6 +90,7 @@ export function EcommerceDashboard() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [activityFilter, setActivityFilter] = useState('Last month');
   const [clientFilter, setClientFilter] = useState('Last month');
+  const [selectedCountryName, setSelectedCountryName] = useState<string | null>(null);
 
   const pageSize = showAllProducts ? products.length : 6;
   const paginated = useMemo(
@@ -726,22 +727,43 @@ export function EcommerceDashboard() {
               highlightedCountries={CLIENT_COUNTRIES}
               clientsSuffix={t.clientsSuffix}
               formatCountry={(name) => translateToken(name, settings.language)}
+              isDark={settings.themeMode === 'dark'}
+              selectedCountryName={selectedCountryName}
+              onSelectCountry={setSelectedCountryName}
+              labels={{
+                street: tr('GPS Map', 'Carte GPS', 'Mapa GPS', 'GPS-Karte'),
+                satellite: tr('Satellite', 'Satellite', 'Satélite', 'Satellit'),
+                reset: tr('Global', 'Global', 'Global', 'Global'),
+                locate: tr('My GPS', 'Ma position', 'Mi GPS', 'Mein GPS'),
+                gpsUnavailable: tr('GPS unavailable', 'GPS indisponible', 'GPS no disponible', 'GPS nicht verfügbar'),
+              }}
             />
           </div>
           <div className="lg:col-span-6">
             <div className="flex items-end justify-between gap-3 h-48 pt-6 border-b border-[var(--aurora-border)]">
               {CLIENT_COUNTRIES.map((c) => {
                 const heightPct = Math.round((c.value / 46) * 100);
+                const isSelected = selectedCountryName === c.name;
                 return (
-                  <div key={c.name} className="flex-1 flex flex-col items-center justify-end h-full">
+                  <button
+                    key={c.name}
+                    type="button"
+                    onClick={() => setSelectedCountryName(c.name)}
+                    title={`${translateToken(c.name, settings.language)} (${c.lat.toFixed(2)}, ${c.lng.toFixed(2)})`}
+                    className="flex-1 flex flex-col items-center justify-end h-full group focus:outline-none"
+                  >
                     <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 mb-1 tabular-nums">
                       {c.clients}
                     </span>
                     <div
-                      className="w-full max-w-[24px] rounded-t-md bg-blue-400/80 dark:bg-blue-500/80 transition-all hover:bg-blue-600"
+                      className={`w-full max-w-[24px] rounded-t-md transition-all ${
+                        isSelected
+                          ? 'bg-emerald-500 dark:bg-emerald-400'
+                          : 'bg-blue-400/80 dark:bg-blue-500/80 group-hover:bg-blue-600'
+                      }`}
                       style={{ height: `${heightPct}%` }}
                     />
-                  </div>
+                  </button>
                 );
               })}
             </div>
