@@ -326,6 +326,17 @@ function parseArticlesSheet(
 
     const rawUnit = unitCol >= 0 ? cleanText(row[unitCol], 40) : '';
     const unite = normalizeUnit(rawUnit);
+    if (!unite) {
+      issues.push({
+        sheet: sheetName,
+        row: excelRow,
+        severity: 'error',
+        field: 'unite',
+        message: `Unité manquante pour la référence "${reference}".`,
+        rawValue: rawUnit,
+      });
+      continue;
+    }
     const unitChanged = rawUnit !== '' && unite !== rawUnit;
     if (unitChanged) unitsNormalized += 1;
 

@@ -251,3 +251,30 @@ test('parseArticlesSheet ignores top form row missing Désignation and detects r
   assert.ok(headerErr);
   assert.match(headerErr.message, /Désignation/);
 });
+
+test('parseArticlesSheet rejects articles with empty unit and reports sheet, row, and reference', () => {
+  const wb = XLSX.utils.book_new();
+  const articlesSheet = XLSX.utils.aoa_to_sheet([
+    ['Référence Article', 'Désignation', 'Stock initial', 'Unité', 'Département'],
+    ['ART-OK', 'Ciseaux couture', '10', 'pcs', 'Couture'],
+    ['ART-NO-UNIT', 'Aiguille', '50', '', 'Couture'],
+    ['ART-SPACES-UNIT', 'Spatule', '5', '   ', 'Cuisine'],
+  ]);
+  XLSX.utils.book_append_sheet(wb, articlesSheet, 'LISTE DES ARTICLES');
+
+  const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  const parsed = parseGestionWorkbook(out, 'GESTION.xlsm');
+
+  assert.equal(parsed.articles.length, 1);
+  assert.equal(parsed.articles[0].reference, 'ART-OK');
+  assert.equal(parsed.errorCount, 2);
+
+  const unitErrors = parsed.issues.filter((i) => i.severity === 'error' && i.field === 'unite');
+  assert.equal(unitErrors.length, 2);
+  assert.equal(unitErrors[0].sheet, 'LISTE DES ARTICLES');
+  assert.equal(unitErrors[0].row, 3);
+  assert.match(unitErrors[0].message, /ART-NO-UNIT/);
+  assert.equal(unitErrors[1].sheet, 'LISTE DES ARTICLES');
+  assert.equal(unitErrors[1].row, 4);
+  assert.match(unitErrors[1].message, /ART-SPACES-UNIT/);
+});
