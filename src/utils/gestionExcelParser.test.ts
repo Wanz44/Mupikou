@@ -192,3 +192,62 @@ test('parseGestionWorkbook parses GESTION.xlsm layout, cleans data, enriches emp
   // 3 blocking errors: ART-003 stock_initial="invalid", ENTREES qty="N/A", SORTIES qty="0"
   assert.equal(parsed.errorCount, 3);
 });
+
+test('parseArticlesSheet ignores top form row missing Désignation and detects real header row', () => {
+  const wb = XLSX.utils.book_new();
+
+  const articlesSheet = XLSX.utils.aoa_to_sheet([
+    ['MUPIKOU - FORMULAIRE DE SAISIE'],
+    [''],
+    [''],
+    [''],
+    [''],
+    [''],
+    // Row 7: top entry form contains "Référence Article" and "Stock initial" WITHOUT "Désignation"
+    ['Référence Article :', 'ART-FORM', '', 'Stock initial :', '99'],
+    ['Catégorie :', 'Divers'],
+    [''],
+    // Row 10: real table header row with all 3 required columns
+    [
+      'Référence Article',
+      'Désignation',
+      'Stock initial',
+      'Unité',
+      'Département',
+    ],
+    ['ART-REAL-1', 'Fil nylon', '25', 'pcs', 'C outure'],
+    ['ART-REAL-2', 'Louche inox', '12', 'Pc', 'Cuisne'],
+  ]);
+  XLSX.utils.book_append_sheet(wb, articlesSheet, 'LISTE DES ARTICLES');
+
+  const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  const parsed = parseGestionWorkbook(out, 'GESTION.xlsm');
+
+  assert.equal(parsed.articles.length, 2);
+  assert.equal(parsed.articles[0].row, 11);
+  assert.equal(parsed.articles[0].reference, 'ART-REAL-1');
+  assert.equal(parsed.articles[0].designation, 'Fil nylon');
+  assert.equal(parsed.articles[0].stock_initial, 25);
+  assert.equal(parsed.articles[0].unite, 'Pcs');
+  assert.equal(parsed.articles[0].departement, 'Couture');
+  assert.equal(parsed.articles[1].row, 12);
+  assert.equal(parsed.articles[1].reference, 'ART-REAL-2');
+  assert.equal(parsed.articles[1].departement, 'Cuisine');
+  assert.equal(parsed.errorCount, 0);
+
+  // Also ensure a sheet that never has "Désignation" on the header row reports an error
+  const wbNoDes = XLSX.utils.book_new();
+  const sheetNoDes = XLSX.utils.aoa_to_sheet([
+    ['Référence Article', 'Stock initial', 'Unité'],
+    ['ART-1', '10', 'pcs'],
+  ]);
+  XLSX.utils.book_append_sheet(wbNoDes, sheetNoDes, 'LISTE DES ARTICLES');
+  const outNoDes = XLSX.write(wbNoDes, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  const parsedNoDes = parseGestionWorkbook(outNoDes, 'GESTION.xlsm');
+
+  assert.equal(parsedNoDes.articles.length, 0);
+  assert.equal(parsedNoDes.errorCount, 1);
+  const headerErr = parsedNoDes.issues.find((i) => i.severity === 'error');
+  assert.ok(headerErr);
+  assert.match(headerErr.message, /Désignation/);
+});

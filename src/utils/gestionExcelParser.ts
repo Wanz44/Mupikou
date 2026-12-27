@@ -228,7 +228,8 @@ function parseArticlesSheet(
     const normalized = row.map(normalizeHeader);
     const hasRefArticle = normalized.some((h) => h.includes('reference article'));
     const hasStockInitial = normalized.some((h) => h.includes('stock initial'));
-    if (hasRefArticle && hasStockInitial) {
+    const hasDesignation = normalized.some((h) => h.includes('designation'));
+    if (hasRefArticle && hasStockInitial && hasDesignation) {
       headerRowIdx = i;
       headers = normalized;
       break;
@@ -240,7 +241,7 @@ function parseArticlesSheet(
       sheet: sheetName,
       row: 0,
       severity: 'error',
-      message: `Ligne d'en-tête contenant "Référence Article" et "Stock initial" introuvable dans "${sheetName}".`,
+      message: `Ligne d'en-tête contenant "Référence Article", "Désignation" et "Stock initial" introuvable dans "${sheetName}".`,
     });
     return {
       articles: [],
