@@ -943,6 +943,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch('/api/auth', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'register', ...input }),
         });
@@ -977,6 +978,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch('/api/auth', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'login', ...input }),
         });
@@ -1014,6 +1016,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await fetch('/api/auth', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
@@ -1041,6 +1044,12 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       workspaceId: DEFAULT_SYNC_META.workspaceId,
       version: 0,
     }));
+    void fetch('/api/auth', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'logout' }),
+    }).catch(() => {});
     if (window.location.pathname !== '/authentication/default/jwt/login') {
       window.history.pushState({}, '', '/authentication/default/jwt/login');
     }
@@ -1067,16 +1076,12 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (initialHealthDoneRef.current) return;
     initialHealthDoneRef.current = true;
-    const token = authTokenRef.current;
-    if (!token) {
-      setAuthUser(null);
-      setAuthChecking(false);
-      return;
-    }
+    const existingToken = authTokenRef.current;
     (async () => {
       try {
         const res = await fetch('/api/auth', {
-          headers: { Authorization: `Bearer ${token}` },
+          credentials: 'same-origin',
+          headers: existingToken ? { Authorization: `Bearer ${existingToken}` } : undefined,
         });
         if (!res.ok) {
           authTokenRef.current = null;
@@ -1086,11 +1091,27 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         const data = (await res.json()) as {
           ok: boolean;
           authenticated?: boolean;
+          token?: string | null;
           user?: AuthUserInfo | null;
         };
         if (data.ok && data.authenticated && data.user) {
+          const activeToken = data.token || existingToken;
+          if (activeToken) {
+            authTokenRef.current = activeToken;
+          }
           setAuthUser(data.user);
-          void refreshHealthStatus(token);
+          setSyncMeta((prev) => ({
+            ...prev,
+            workspaceId: data.user!.workspaceId,
+          }));
+          if (activeToken) {
+            void refreshHealthStatus(activeToken);
+            void performSync({
+              manual: false,
+              tokenOverride: activeToken,
+              workspaceIdOverride: data.user.workspaceId,
+            });
+          }
         } else {
           authTokenRef.current = null;
           setAuthUser(null);
@@ -1102,7 +1123,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         setAuthChecking(false);
       }
     })();
-  }, [refreshHealthStatus]);
+  }, [performSync, refreshHealthStatus]);
 
   useEffect(() => {
     if (!isOnline || pendingQueue.length === 0 || !authUser) return;
@@ -1124,10 +1145,12 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const navigate = useCallback((path: string) => {
-    if (path !== window.location.pathname) {
+    const currentFull = `${window.location.pathname}${window.location.search}`;
+    if (path !== currentFull) {
       window.history.pushState({}, '', path);
     }
-    setCurrentPath(path);
+    const cleanPathname = path.split(/[?#]/)[0] || '/dashboard/stock';
+    setCurrentPath(cleanPathname === '/' ? '/dashboard/stock' : cleanPathname);
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 

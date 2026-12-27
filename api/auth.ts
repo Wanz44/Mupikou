@@ -1,6 +1,10 @@
 import {
-  extractBearerToken,
+  buildClearSessionCookieHeader,
+  buildSessionCookieHeader,
+  extractSessionToken,
   getAuthSessionInfo,
+  isHttpsRequest,
+  isTrustedCookieRequest,
   loginCompanyAccount,
   registerCompanyAccount,
   updateAccountPassword,
@@ -9,6 +13,7 @@ import {
 
 interface VercelLikeRequest {
   method?: string;
+  secure?: boolean;
   headers?: Record<string, string | string[] | undefined>;
   body?: unknown;
 }
@@ -16,25 +21,34 @@ interface VercelLikeRequest {
 interface VercelLikeResponse {
   status: (code: number) => VercelLikeResponse;
   json: (body: unknown) => void;
+  setHeader?: (name: string, value: string | string[]) => void;
 }
 
 export default async function handler(req: VercelLikeRequest, res: VercelLikeResponse) {
   try {
-    const authHeader = req.headers?.authorization;
+    const isHttps = isHttpsRequest(req);
 
     if (req.method === 'GET') {
-      const token = extractBearerToken(authHeader);
+      const token = extractSessionToken(req.headers);
       const claims = verifySessionToken(token);
       if (!claims) {
         res.status(401).json({ ok: false, authenticated: false, error: 'Authentication required.' });
         return;
       }
-      const info = await getAuthSessionInfo(authHeader);
+      const info = await getAuthSessionInfo(req.headers);
+      if (info.token && res.setHeader) {
+        res.setHeader('Set-Cookie', buildSessionCookieHeader(info.token, isHttps));
+      }
       res.status(200).json(info);
       return;
     }
 
     if (req.method === 'POST') {
+      if (!isTrustedCookieRequest(req.headers)) {
+        res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+        return;
+      }
+
       let body = req.body;
       if (typeof body === 'string') {
         try {
@@ -53,6 +67,14 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
       const payload = body as Record<string, unknown>;
       const action = String(payload.action || 'login');
 
+      if (action === 'logout') {
+        if (res.setHeader) {
+          res.setHeader('Set-Cookie', buildClearSessionCookieHeader(isHttps));
+        }
+        res.status(200).json({ ok: true });
+        return;
+      }
+
       if (action === 'register') {
         const result = await registerCompanyAccount({
           email: payload.email,
@@ -60,6 +82,9 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
           name: payload.name,
           companyName: payload.companyName,
         });
+        if (result.ok && res.setHeader) {
+          res.setHeader('Set-Cookie', buildSessionCookieHeader(result.token, isHttps));
+        }
         res.status(result.status).json(result);
         return;
       }
@@ -69,11 +94,14 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
           email: payload.email,
           password: payload.password,
         });
+        if (result.ok && res.setHeader) {
+          res.setHeader('Set-Cookie', buildSessionCookieHeader(result.token, isHttps));
+        }
         res.status(result.status).json(result);
         return;
       }
 
-      const token = extractBearerToken(authHeader);
+      const token = extractSessionToken(req.headers);
       const claims = verifySessionToken(token);
       if (!claims) {
         res.status(401).json({ ok: false, error: 'Authentication required.' });

@@ -84,8 +84,8 @@ function AuroraRouteSwitch() {
   if (path === '/dashboard/ecommerce') content = <EcommerceDashboard />;
   else if (path === '/dashboard/stock') content = <NeonStockDashboardPage />;
   else if (path === '/stock/articles') content = <NeonStockArticlesPage />;
-  else if (path === '/stock/entrees') content = <NeonStockMovementsPage mode="entree" />;
-  else if (path === '/stock/sorties') content = <NeonStockMovementsPage mode="sortie" />;
+  else if (path === '/stock/entrees') content = <NeonStockMovementsPage key="entree" mode="entree" />;
+  else if (path === '/stock/sorties') content = <NeonStockMovementsPage key="sortie" mode="sortie" />;
   else if (path === '/stock/inventaire') content = <NeonStockInventoryPage />;
   else if (path === '/stock/entrepots') content = <NeonStockWarehousesPage />;
   else if (path === '/stock/import-excel') content = <NeonStockImportPage />;

@@ -11,6 +11,8 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  LayoutDashboard,
+  Package,
   Pencil,
   Plus,
   RefreshCw,
@@ -50,38 +52,116 @@ import {
   parseStrictQuantity,
 } from '../../utils/stockNormalizers';
 
-const STOCK_TABS = [
-  { label: 'Tableau de bord', path: '/dashboard/stock' },
-  { label: 'Articles', path: '/stock/articles' },
-  { label: 'Entrées', path: '/stock/entrees' },
-  { label: 'Sorties', path: '/stock/sorties' },
-  { label: 'Inventaire', path: '/stock/inventaire' },
-  { label: 'Entrepôts', path: '/stock/entrepots' },
-  { label: 'Import Excel', path: '/stock/import-excel' },
+function readUrlParam(name: string): string {
+  if (typeof window === 'undefined') return '';
+  return new URLSearchParams(window.location.search).get(name)?.trim() || '';
+}
+
+function buildStockHref(basePath: string, params: Record<string, string | undefined>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v && v.trim()) sp.set(k, v.trim());
+  }
+  const qs = sp.toString();
+  return qs ? `${basePath}?${qs}` : basePath;
+}
+
+const STOCK_TABS: Array<{
+  label: string;
+  path: string;
+  icon: React.ComponentType<{ className?: string }>;
+  tone?: 'entree' | 'sortie';
+}> = [
+  { label: 'Tableau de bord', path: '/dashboard/stock', icon: LayoutDashboard },
+  { label: 'Articles', path: '/stock/articles', icon: Package },
+  { label: 'Entrées', path: '/stock/entrees', icon: ArrowDownLeft, tone: 'entree' },
+  { label: 'Sorties', path: '/stock/sorties', icon: ArrowUpRight, tone: 'sortie' },
+  { label: 'Inventaire', path: '/stock/inventaire', icon: ClipboardList },
+  { label: 'Entrepôts', path: '/stock/entrepots', icon: Building2 },
+  { label: 'Import Excel', path: '/stock/import-excel', icon: FileSpreadsheet },
 ];
 
 function StockSubNav({ activePath }: { activePath: string }) {
   const { navigate } = useAurora();
   return (
-    <div className="px-6 py-3 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex flex-wrap items-center gap-2">
-      {STOCK_TABS.map((tab) => {
-        const active = activePath === tab.path;
-        return (
+    <nav
+      aria-label="Navigation du module Stock"
+      className="sticky top-0 z-20 px-4 sm:px-6 py-2.5 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]/95 backdrop-blur-sm flex items-center justify-between gap-3"
+    >
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        {STOCK_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = activePath === tab.path;
+          const activeClass =
+            tab.tone === 'entree'
+              ? 'bg-emerald-600 text-white shadow-sm'
+              : tab.tone === 'sortie'
+                ? 'bg-rose-600 text-white shadow-sm'
+                : 'bg-[var(--aurora-primary)] text-white shadow-sm';
+          const inactiveClass =
+            tab.tone === 'entree'
+              ? 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/30'
+              : tab.tone === 'sortie'
+                ? 'text-rose-700 dark:text-rose-300 hover:bg-rose-100/70 dark:hover:bg-rose-900/30'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800';
+          return (
+            <button
+              key={tab.path}
+              type="button"
+              onClick={() => navigate(tab.path)}
+              aria-current={active ? 'page' : undefined}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors shrink-0 ${
+                active ? activeClass : inactiveClass
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+        {activePath === '/stock/entrees' ? (
           <button
-            key={tab.path}
             type="button"
-            onClick={() => navigate(tab.path)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              active
-                ? 'bg-[var(--aurora-primary)] text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
-            }`}
+            onClick={() => navigate(buildStockHref('/stock/sorties', { ref: readUrlParam('ref') || undefined }))}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] font-semibold hover:bg-rose-50 dark:hover:bg-rose-900/20"
           >
-            {tab.label}
+            Basculer vers Sorties
+            <ArrowUpRight className="w-3.5 h-3.5" />
           </button>
-        );
-      })}
-    </div>
+        ) : activePath === '/stock/sorties' ? (
+          <button
+            type="button"
+            onClick={() => navigate(buildStockHref('/stock/entrees', { ref: readUrlParam('ref') || undefined }))}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
+          >
+            Basculer vers Entrées
+            <ArrowDownLeft className="w-3.5 h-3.5" />
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => navigate('/stock/entrees')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
+            >
+              <ArrowDownLeft className="w-3.5 h-3.5" />
+              Entrée
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/stock/sorties')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] font-semibold hover:bg-rose-50 dark:hover:bg-rose-900/20"
+            >
+              <ArrowUpRight className="w-3.5 h-3.5" />
+              Sortie
+            </button>
+          </>
+        )}
+      </div>
+    </nav>
   );
 }
 
@@ -264,7 +344,21 @@ export function NeonStockDashboardPage() {
               Indicateurs temps réel issus de Neon PostgreSQL (stock.inventaire et stock.mouvements)
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/stock/entrees')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
+            >
+              <ArrowDownLeft className="w-3.5 h-3.5" /> Entrée
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/stock/sorties')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-50 dark:hover:bg-rose-900/20"
+            >
+              <ArrowUpRight className="w-3.5 h-3.5" /> Sortie
+            </button>
             <button
               type="button"
               onClick={() => void load()}
@@ -321,32 +415,52 @@ export function NeonStockDashboardPage() {
         ) : (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-              <div className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
+              <button
+                type="button"
+                onClick={() => navigate('/stock/articles')}
+                className="text-left p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-[var(--aurora-primary)] transition-colors"
+              >
                 <div className="text-xs text-slate-500">Articles</div>
                 <div className="text-2xl font-bold tabular-nums mt-1">{summary.totalArticles.toLocaleString('fr-FR')}</div>
-              </div>
-              <div className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/stock/entrees')}
+                className="text-left p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-emerald-500 transition-colors"
+              >
                 <div className="text-xs text-slate-500">Total entrées</div>
                 <div className="text-2xl font-bold tabular-nums text-emerald-600 mt-1">
                   +{summary.totalEntrees.toLocaleString('fr-FR')}
                 </div>
-              </div>
-              <div className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/stock/sorties')}
+                className="text-left p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-rose-500 transition-colors"
+              >
                 <div className="text-xs text-slate-500">Total sorties</div>
                 <div className="text-2xl font-bold tabular-nums text-rose-600 mt-1">
                   −{summary.totalSorties.toLocaleString('fr-FR')}
                 </div>
-              </div>
-              <div className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/stock/inventaire')}
+                className="text-left p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-[var(--aurora-primary)] transition-colors"
+              >
                 <div className="text-xs text-slate-500">Stock final</div>
                 <div className="text-2xl font-bold tabular-nums mt-1">{summary.totalStockFinal.toLocaleString('fr-FR')}</div>
-              </div>
-              <div className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/stock/inventaire?statut=alerte')}
+                className="text-left p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-amber-500 transition-colors"
+              >
                 <div className="text-xs text-slate-500">Alertes / Ruptures</div>
                 <div className="text-2xl font-bold tabular-nums text-amber-600 mt-1">
                   {summary.alertCount} / {summary.ruptureCount}
                 </div>
-              </div>
+              </button>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -369,7 +483,12 @@ export function NeonStockDashboardPage() {
                   <table className="w-full text-left text-xs border-collapse">
                     <tbody className="divide-y divide-[var(--aurora-border)]">
                       {alerts.slice(0, 6).map((item) => (
-                        <tr key={item.reference}>
+                        <tr
+                          key={item.reference}
+                          onClick={() => navigate(buildStockHref('/stock/entrees', { ref: item.reference }))}
+                          className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                          title="Cliquer pour enregistrer une entrée"
+                        >
                           <td className="py-2.5 px-4">
                             <div className="font-semibold text-slate-900 dark:text-white">{item.designation}</div>
                             <div className="text-[11px] font-mono-num text-slate-500">
@@ -399,41 +518,57 @@ export function NeonStockDashboardPage() {
               </div>
 
               <div className="rounded-xl border border-[var(--aurora-border)] overflow-hidden">
-                <div className="px-4 py-3 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex items-center justify-between">
+                <div className="px-4 py-3 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex items-center justify-between gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                     Derniers mouvements
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/stock/entrees')}
-                    className="text-xs font-semibold text-[var(--aurora-primary)] hover:underline"
-                  >
-                    Saisir un mouvement
-                  </button>
+                  <div className="flex items-center gap-3 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => navigate('/stock/entrees')}
+                      className="text-emerald-600 hover:underline"
+                    >
+                      + Entrée
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/stock/sorties')}
+                      className="text-rose-600 hover:underline"
+                    >
+                      − Sortie
+                    </button>
+                  </div>
                 </div>
                 {recentMovements.length === 0 ? (
                   <div className="p-6 text-xs text-slate-500 text-center">Aucun mouvement enregistré.</div>
                 ) : (
                   <table className="w-full text-left text-xs border-collapse">
                     <tbody className="divide-y divide-[var(--aurora-border)]">
-                      {recentMovements.map((m) => (
-                        <tr key={String(m.id)}>
-                          <td className="py-2.5 px-4">
-                            <div className="font-semibold text-slate-900 dark:text-white">
-                              {m.designation || m.reference}
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              {formatDateDisplay(m.date_mouvement)} · {m.reference}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-4 text-right tabular-nums font-bold">
-                            <span className={m.type === 'entree' ? 'text-emerald-600' : 'text-rose-600'}>
-                              {m.type === 'entree' ? '+' : '−'}
-                              {m.quantite}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
+                      {recentMovements.map((m) => {
+                        const targetPath = m.type === 'entree' ? '/stock/entrees' : '/stock/sorties';
+                        return (
+                          <tr
+                            key={String(m.id)}
+                            onClick={() => navigate(buildStockHref(targetPath, { ref: m.reference, q: m.reference }))}
+                            className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                          >
+                            <td className="py-2.5 px-4">
+                              <div className="font-semibold text-slate-900 dark:text-white">
+                                {m.designation || m.reference}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                {formatDateDisplay(m.date_mouvement)} · {m.reference}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-4 text-right tabular-nums font-bold">
+                              <span className={m.type === 'entree' ? 'text-emerald-600' : 'text-rose-600'}>
+                                {m.type === 'entree' ? '+' : '−'}
+                                {m.quantite}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}
@@ -447,13 +582,13 @@ export function NeonStockDashboardPage() {
 }
 
 export function NeonStockArticlesPage() {
-  const { getAuthToken, logoutCompany, showToast } = useAurora();
+  const { getAuthToken, logoutCompany, navigate, showToast } = useAurora();
   const [items, setItems] = useState<StockArticle[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
-  const [searchInput, setSearchInput] = useState('');
-  const [query, setQuery] = useState('');
+  const [searchInput, setSearchInput] = useState(() => readUrlParam('q'));
+  const [query, setQuery] = useState(() => readUrlParam('q'));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -626,7 +761,16 @@ export function NeonStockArticlesPage() {
                 <tbody className="divide-y divide-[var(--aurora-border)]">
                   {items.map((a) => (
                     <tr key={a.reference} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-3 px-4 font-mono-num font-bold text-[var(--aurora-primary)]">{a.reference}</td>
+                      <td className="py-3 px-4 font-mono-num font-bold">
+                        <button
+                          type="button"
+                          onClick={() => navigate(buildStockHref('/stock/inventaire', { q: a.reference }))}
+                          className="text-[var(--aurora-primary)] hover:underline"
+                          title="Voir dans l'inventaire"
+                        >
+                          {a.reference}
+                        </button>
+                      </td>
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-900 dark:text-white">{a.designation}</div>
                         {a.remarque && <div className="text-[11px] text-slate-500 truncate max-w-xs">{a.remarque}</div>}
@@ -643,15 +787,33 @@ export function NeonStockArticlesPage() {
                       <td className="py-3 px-4 text-right tabular-nums text-slate-500">{a.seuil_alerte}</td>
                       <td className="py-3 px-4">{a.unite || '—'}</td>
                       <td className="py-3 px-4 text-right">
-                        <Can I="update" a="products">
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => openEdit(a)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--aurora-border)] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                            onClick={() => navigate(buildStockHref('/stock/entrees', { ref: a.reference }))}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
+                            title="Enregistrer une entrée"
                           >
-                            <Pencil className="w-3 h-3" /> Modifier
+                            <ArrowDownLeft className="w-3 h-3" /> Entrée
                           </button>
-                        </Can>
+                          <button
+                            type="button"
+                            onClick={() => navigate(buildStockHref('/stock/sorties', { ref: a.reference }))}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-50 dark:hover:bg-rose-900/20"
+                            title="Enregistrer une sortie"
+                          >
+                            <ArrowUpRight className="w-3 h-3" /> Sortie
+                          </button>
+                          <Can I="update" a="products">
+                            <button
+                              type="button"
+                              onClick={() => openEdit(a)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--aurora-border)] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                              <Pencil className="w-3 h-3" /> Modifier
+                            </button>
+                          </Can>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -805,7 +967,7 @@ export function NeonStockArticlesPage() {
 }
 
 export function NeonStockMovementsPage({ mode }: { mode: 'entree' | 'sortie' }) {
-  const { getAuthToken, logoutCompany, showToast } = useAurora();
+  const { getAuthToken, logoutCompany, navigate, showToast } = useAurora();
   const isEntry = mode === 'entree';
   const activePath = isEntry ? '/stock/entrees' : '/stock/sorties';
 
@@ -814,12 +976,12 @@ export function NeonStockMovementsPage({ mode }: { mode: 'entree' | 'sortie' }) 
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
-  const [searchInput, setSearchInput] = useState('');
-  const [query, setQuery] = useState('');
+  const [searchInput, setSearchInput] = useState(() => readUrlParam('q'));
+  const [query, setQuery] = useState(() => readUrlParam('q'));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [reference, setReference] = useState('');
+  const [reference, setReference] = useState(() => readUrlParam('ref'));
   const [quantite, setQuantite] = useState('1');
   const [dateMouvement, setDateMouvement] = useState(() => new Date().toISOString().slice(0, 10));
   const [remarque, setRemarque] = useState('');
@@ -850,17 +1012,10 @@ export function NeonStockMovementsPage({ mode }: { mode: 'entree' | 'sortie' }) 
 
     if (artRes.ok) {
       setArticles(artRes.data.items);
-      if (!reference && artRes.data.items[0]) {
-        setReference(artRes.data.items[0].reference);
-      }
+      setReference((prev) => prev || artRes.data.items[0]?.reference || '');
     }
     setLoading(false);
-  }, [getAuthToken, logoutCompany, mode, page, query, reference]);
-
-  useEffect(() => {
-    setPage(1);
-    setSubmitError(null);
-  }, [mode]);
+  }, [getAuthToken, logoutCompany, mode, page, query]);
 
   useEffect(() => {
     void load();
@@ -914,32 +1069,88 @@ export function NeonStockMovementsPage({ mode }: { mode: 'entree' | 'sortie' }) 
               Enregistrement direct dans Neon PostgreSQL (stock.mouvements)
             </p>
           </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setPage(1);
-              setQuery(searchInput.trim());
-            }}
-            className="flex items-center gap-1.5"
-          >
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Rechercher référence, remarque..."
-                className="pl-8 pr-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs w-60 outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              className="px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold"
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Basculer entre entrées et sorties"
+              className="inline-flex rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] p-0.5"
             >
-              Filtrer
+              <button
+                type="button"
+                onClick={() => navigate(buildStockHref('/stock/entrees', { ref: reference || undefined, q: query || undefined }))}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                  isEntry ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:text-emerald-700'
+                }`}
+              >
+                <ArrowDownLeft className="w-3.5 h-3.5" /> Entrées
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate(buildStockHref('/stock/sorties', { ref: reference || undefined, q: query || undefined }))}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                  !isEntry ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:text-rose-700'
+                }`}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" /> Sorties
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setPage(1);
+                setQuery(searchInput.trim());
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Rechercher référence, remarque..."
+                  className="pl-8 pr-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs w-60 outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold"
+              >
+                Filtrer
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={() => navigate(buildStockHref('/stock/inventaire', { q: reference || query || undefined }))}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <ClipboardList className="w-3.5 h-3.5" /> Inventaire
             </button>
-          </form>
+          </div>
         </div>
+
+        {(query || readUrlParam('ref')) && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput('');
+                  setQuery('');
+                  setPage(1);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--aurora-surface-subtle)] border border-[var(--aurora-border)] font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Filtre : « {query} » <X className="w-3 h-3" />
+              </button>
+            )}
+            {readUrlParam('ref') && reference === readUrlParam('ref') && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--aurora-primary)]/10 text-[var(--aurora-primary)] font-semibold">
+                Article présélectionné : {reference}
+              </span>
+            )}
+          </div>
+        )}
 
         <Can I="adjust_stock" a="products">
           <form
@@ -957,6 +1168,9 @@ export function NeonStockMovementsPage({ mode }: { mode: 'entree' | 'sortie' }) 
                     onChange={(e) => setReference(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)]"
                   >
+                    {reference && !articles.some((a) => a.reference === reference) && (
+                      <option value={reference}>{reference}</option>
+                    )}
                     {articles.map((a) => (
                       <option key={a.reference} value={a.reference}>
                         {a.reference} — {a.designation}
@@ -1046,7 +1260,16 @@ export function NeonStockMovementsPage({ mode }: { mode: 'entree' | 'sortie' }) 
                   {movements.map((m) => (
                     <tr key={String(m.id)} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-3 px-4 font-mono-num whitespace-nowrap">{formatDateDisplay(m.date_mouvement)}</td>
-                      <td className="py-3 px-4 font-mono-num font-bold text-[var(--aurora-primary)]">{m.reference}</td>
+                      <td className="py-3 px-4 font-mono-num font-bold">
+                        <button
+                          type="button"
+                          onClick={() => navigate(buildStockHref('/stock/inventaire', { q: m.reference }))}
+                          className="text-[var(--aurora-primary)] hover:underline"
+                          title="Consulter cet article dans l'inventaire"
+                        >
+                          {m.reference}
+                        </button>
+                      </td>
                       <td className="py-3 px-4 font-medium">{m.designation || '—'}</td>
                       <td className="py-3 px-4 text-right tabular-nums font-bold">
                         <span className={isEntry ? 'text-emerald-600' : 'text-rose-600'}>
@@ -1071,15 +1294,16 @@ export function NeonStockMovementsPage({ mode }: { mode: 'entree' | 'sortie' }) 
 }
 
 export function NeonStockInventoryPage() {
-  const { getAuthToken, logoutCompany, showToast } = useAurora();
+  const { getAuthToken, logoutCompany, navigate, showToast } = useAurora();
   const [items, setItems] = useState<StockInventoryItem[]>([]);
   const [summary, setSummary] = useState<StockInventorySummary | null>(null);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [page, setPage] = useState(1);
-  const [searchInput, setSearchInput] = useState('');
-  const [query, setQuery] = useState('');
-  const [statutFilter, setStatutFilter] = useState('');
+  const [searchInput, setSearchInput] = useState(() => readUrlParam('q'));
+  const [query, setQuery] = useState(() => readUrlParam('q'));
+  const [statutFilter, setStatutFilter] = useState(() => readUrlParam('statut'));
+  const [emplacementFilter, setEmplacementFilter] = useState(() => readUrlParam('emplacement'));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -1088,7 +1312,7 @@ export function NeonStockInventoryPage() {
     setError(null);
     const res = await fetchStockInventory(
       getAuthToken(),
-      { q: query, statut: statutFilter, page, pageSize: 20 },
+      { q: query, statut: statutFilter, emplacement: emplacementFilter, page, pageSize: 20 },
       logoutCompany
     );
     if (!res.ok) {
@@ -1105,7 +1329,7 @@ export function NeonStockInventoryPage() {
     setTotal(res.data.total);
     setTotalPages(res.data.totalPages);
     setLoading(false);
-  }, [getAuthToken, logoutCompany, page, query, statutFilter]);
+  }, [emplacementFilter, getAuthToken, logoutCompany, page, query, statutFilter]);
 
   useEffect(() => {
     void load();
@@ -1199,6 +1423,48 @@ export function NeonStockInventoryPage() {
           </div>
         </div>
 
+        {(emplacementFilter || statutFilter || query) && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {emplacementFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEmplacementFilter('');
+                  setPage(1);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--aurora-primary)]/10 text-[var(--aurora-primary)] font-semibold hover:bg-[var(--aurora-primary)]/20"
+              >
+                Emplacement : {emplacementFilter} <X className="w-3 h-3" />
+              </button>
+            )}
+            {statutFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatutFilter('');
+                  setPage(1);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 font-semibold"
+              >
+                Statut : {statutFilter} <X className="w-3 h-3" />
+              </button>
+            )}
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchInput('');
+                  setQuery('');
+                  setPage(1);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--aurora-surface-subtle)] border border-[var(--aurora-border)] font-medium"
+              >
+                Recherche : « {query} » <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        )}
+
         {summary && (
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
@@ -1250,19 +1516,44 @@ export function NeonStockInventoryPage() {
                     <th className="py-3 px-4 text-right">Stock final</th>
                     <th className="py-3 px-4 text-right">Seuil</th>
                     <th className="py-3 px-4 text-right">Statut</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--aurora-border)]">
                   {items.map((item) => (
                     <tr key={item.reference} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-3 px-4 font-mono-num font-bold text-[var(--aurora-primary)]">{item.reference}</td>
+                      <td className="py-3 px-4 font-mono-num font-bold">
+                        <button
+                          type="button"
+                          onClick={() => navigate(buildStockHref('/stock/articles', { q: item.reference }))}
+                          className="text-[var(--aurora-primary)] hover:underline"
+                          title="Voir la fiche article"
+                        >
+                          {item.reference}
+                        </button>
+                      </td>
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-900 dark:text-white">{item.designation}</div>
                         <div className="text-[11px] text-slate-500">
                           {item.categorie || '—'} {item.code_couleur ? `· ${item.code_couleur}` : ''}
                         </div>
                       </td>
-                      <td className="py-3 px-4">{item.emplacement || '—'}</td>
+                      <td className="py-3 px-4">
+                        {item.emplacement ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEmplacementFilter(item.emplacement || '');
+                              setPage(1);
+                            }}
+                            className="hover:text-[var(--aurora-primary)] hover:underline text-left"
+                          >
+                            {item.emplacement}
+                          </button>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
                       <td className="py-3 px-4 text-right tabular-nums">{item.stock_initial}</td>
                       <td className="py-3 px-4 text-right tabular-nums text-emerald-600">+{item.entrees}</td>
                       <td className="py-3 px-4 text-right tabular-nums text-rose-600">−{item.sorties}</td>
@@ -1278,6 +1569,26 @@ export function NeonStockInventoryPage() {
                         >
                           {item.statut}
                         </span>
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => navigate(buildStockHref('/stock/entrees', { ref: item.reference }))}
+                            className="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
+                            title="Entrée"
+                          >
+                            <ArrowDownLeft className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigate(buildStockHref('/stock/sorties', { ref: item.reference }))}
+                            className="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-semibold hover:bg-rose-50 dark:hover:bg-rose-900/20"
+                            title="Sortie"
+                          >
+                            <ArrowUpRight className="w-3 h-3" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1360,9 +1671,11 @@ export function NeonStockWarehousesPage() {
         ) : items.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {items.map((w) => (
-              <div
+              <button
                 key={`${w.emplacement}-${w.departement}`}
-                className="p-5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] space-y-3"
+                type="button"
+                onClick={() => navigate(buildStockHref('/stock/inventaire', { emplacement: w.emplacement }))}
+                className="text-left p-5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-[var(--aurora-primary)] transition-colors space-y-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -1394,7 +1707,10 @@ export function NeonStockWarehousesPage() {
                     </div>
                   </div>
                 </div>
-              </div>
+                <div className="pt-1 text-[11px] font-semibold text-[var(--aurora-primary)] flex items-center gap-1">
+                  Voir l’inventaire <ChevronRight className="w-3.5 h-3.5" />
+                </div>
+              </button>
             ))}
           </div>
         ) : null}

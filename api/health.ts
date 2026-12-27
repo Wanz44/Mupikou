@@ -1,4 +1,4 @@
-import { extractBearerToken, verifySessionToken } from '../server/auth.ts';
+import { extractSessionToken, verifySessionToken } from '../server/auth.ts';
 import { getHealthStatus } from '../server/neonStore.ts';
 
 interface VercelLikeRequest {
@@ -17,7 +17,7 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     return;
   }
 
-  const token = extractBearerToken(req.headers?.authorization);
+  const token = extractSessionToken(req.headers);
   const claims = verifySessionToken(token);
   if (!claims) {
     res.status(401).json({ ok: false, error: 'Authentication required.' });

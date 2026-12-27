@@ -1,4 +1,4 @@
-import { extractBearerToken, verifySessionToken } from '../server/auth.ts';
+import { extractSessionToken, isTrustedCookieRequest, verifySessionToken } from '../server/auth.ts';
 import {
   pullWorkspaceSnapshot,
   pushWorkspaceSnapshot,
@@ -19,7 +19,7 @@ interface VercelLikeResponse {
 
 export default async function handler(req: VercelLikeRequest, res: VercelLikeResponse) {
   try {
-    const token = extractBearerToken(req.headers?.authorization);
+    const token = extractSessionToken(req.headers);
     const claims = verifySessionToken(token);
     if (!claims) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
@@ -35,6 +35,10 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     }
 
     if (req.method === 'POST') {
+      if (!isTrustedCookieRequest(req.headers)) {
+        res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+        return;
+      }
       let body = req.body;
       if (typeof body === 'string') {
         try {

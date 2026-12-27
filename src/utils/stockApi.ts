@@ -105,6 +105,7 @@ async function requestStockApi<T>(
   try {
     const res = await fetch(url, {
       ...options,
+      credentials: 'same-origin',
       headers: {
         Authorization: `Bearer ${token}`,
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),

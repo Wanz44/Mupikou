@@ -174,11 +174,98 @@ export function verifySessionToken(token: string | undefined | null): SessionTok
   }
 }
 
+export const SESSION_COOKIE_NAME = 'mupikou_session';
+
 export function extractBearerToken(authHeader: string | string[] | undefined): string | null {
   const raw = Array.isArray(authHeader) ? authHeader[0] : authHeader;
   if (!raw || typeof raw !== 'string') return null;
   const match = raw.match(/^Bearer\s+(.+)$/i);
   return match ? match[1].trim() : null;
+}
+
+export function parseCookieHeader(
+  cookieHeader: string | string[] | undefined,
+  cookieName: string
+): string | null {
+  const raw = Array.isArray(cookieHeader) ? cookieHeader.join('; ') : cookieHeader;
+  if (!raw || typeof raw !== 'string') return null;
+  const parts = raw.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key !== cookieName) continue;
+    const val = part.slice(eqIdx + 1).trim();
+    try {
+      return decodeURIComponent(val);
+    } catch {
+      return val;
+    }
+  }
+  return null;
+}
+
+export function extractSessionToken(
+  headers: Record<string, string | string[] | undefined> | undefined
+): string | null {
+  if (!headers) return null;
+  const bearer = extractBearerToken(headers.authorization);
+  if (bearer) return bearer;
+  return parseCookieHeader(headers.cookie, SESSION_COOKIE_NAME);
+}
+
+export function isHttpsRequest(req: {
+  secure?: boolean;
+  headers?: Record<string, string | string[] | undefined>;
+}): boolean {
+  if (req.secure) return true;
+  const protoHeader = req.headers?.['x-forwarded-proto'];
+  const proto = Array.isArray(protoHeader) ? protoHeader[0] : protoHeader;
+  if (typeof proto === 'string' && proto.split(',')[0].trim().toLowerCase() === 'https') {
+    return true;
+  }
+  return process.env.VERCEL === '1';
+}
+
+export function buildSessionCookieHeader(token: string, isHttps: boolean): string {
+  const maxAge = Math.floor(TOKEN_TTL_MS / 1000);
+  const base = `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${maxAge}`;
+  return isHttps ? `${base}; Secure; SameSite=None` : `${base}; SameSite=Lax`;
+}
+
+export function buildClearSessionCookieHeader(isHttps: boolean): string {
+  const base = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0`;
+  return isHttps ? `${base}; Secure; SameSite=None` : `${base}; SameSite=Lax`;
+}
+
+/**
+ * Basic same-origin CSRF check for state-changing requests authenticated solely via cookie.
+ * Bearer-header requests are not vulnerable to CSRF.
+ */
+export function isTrustedCookieRequest(
+  headers: Record<string, string | string[] | undefined> | undefined
+): boolean {
+  if (!headers) return true;
+  if (extractBearerToken(headers.authorization)) return true;
+
+  const originHeader = Array.isArray(headers.origin) ? headers.origin[0] : headers.origin;
+  const refererHeader = Array.isArray(headers.referer) ? headers.referer[0] : headers.referer;
+  const sourceUrl = originHeader || refererHeader;
+  if (!sourceUrl) return true;
+
+  const forwardedHost = Array.isArray(headers['x-forwarded-host'])
+    ? headers['x-forwarded-host'][0]
+    : headers['x-forwarded-host'];
+  const hostHeader = Array.isArray(headers.host) ? headers.host[0] : headers.host;
+  const expectedHost = (forwardedHost || hostHeader || '').split(',')[0].trim().toLowerCase();
+  if (!expectedHost) return true;
+
+  try {
+    const parsedHost = new URL(sourceUrl).host.toLowerCase();
+    return parsedHost === expectedHost;
+  } catch {
+    return false;
+  }
 }
 
 export function validateEmail(email: unknown): string | null {
@@ -200,8 +287,13 @@ export function sanitizeDisplayText(raw: unknown, fallback = ''): string {
   return raw.trim().slice(0, 100);
 }
 
-export async function getAuthSessionInfo(authHeader: string | string[] | undefined) {
-  const token = extractBearerToken(authHeader);
+export async function getAuthSessionInfo(
+  headersOrAuthHeader: Record<string, string | string[] | undefined> | string | string[] | undefined
+) {
+  const token =
+    typeof headersOrAuthHeader === 'object' && headersOrAuthHeader !== null && !Array.isArray(headersOrAuthHeader)
+      ? extractSessionToken(headersOrAuthHeader)
+      : extractBearerToken(headersOrAuthHeader);
   const claims = verifySessionToken(token);
   const dbConfigured = isAuthDatabaseConfigured();
 
@@ -218,22 +310,28 @@ export async function getAuthSessionInfo(authHeader: string | string[] | undefin
     }
   }
 
+  const publicUser: AuthUserPublic | null = claims
+    ? {
+        id: claims.sub,
+        email: claims.email,
+        name: claims.name,
+        companyId: claims.companyId,
+        companyName: claims.companyName,
+        workspaceId: claims.workspaceId,
+        role: claims.role,
+        rbacRoleId: claims.rbacRoleId,
+      }
+    : null;
+
+  const refreshedToken = publicUser ? signSessionToken(publicUser) : null;
+
   return {
     ok: true,
-    authenticated: Boolean(claims),
+    authenticated: Boolean(publicUser),
     hasRegisteredUsers,
     databaseConfigured: dbConfigured,
-    user: claims
-      ? {
-          id: claims.sub,
-          email: claims.email,
-          name: claims.name,
-          companyId: claims.companyId,
-          companyName: claims.companyName,
-          workspaceId: claims.workspaceId,
-          role: claims.role,
-        }
-      : null,
+    token: refreshedToken,
+    user: publicUser,
   };
 }
 
