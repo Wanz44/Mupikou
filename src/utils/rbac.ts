@@ -557,9 +557,9 @@ export function canReadModule(
 }
 
 export function getRequiredModuleForPath(path: string): ErpModule | null {
-  if (path === '/' || path === '/dashboard/ecommerce') return 'dashboard';
+  if (path === '/' || path === '/dashboard/ecommerce' || path === '/dashboard/stock') return 'dashboard';
   if (path === '/dashboard/analytics') return 'analytics';
-  if (path === '/dashboard/crm' || path.startsWith('/apps/crm')) return 'clients';
+  if (path === '/dashboard/crm' || path.startsWith('/apps/crm') || path.startsWith('/ventes/clients')) return 'clients';
   if (path === '/dashboard/project' || path.startsWith('/apps/project') || path.startsWith('/apps/kanban')) return 'production';
   if (
     path === '/dashboard/hrm' ||
@@ -576,8 +576,9 @@ export function getRequiredModuleForPath(path: string): ErpModule | null {
   if (path.startsWith('/apps/production')) return 'production';
   if (path.startsWith('/apps/accounting')) return 'accounting';
   if (path.startsWith('/apps/admin')) return 'admin';
-  if (path.startsWith('/apps/invoice')) return 'sales';
+  if (path.startsWith('/apps/invoice') || path.startsWith('/ventes/')) return 'sales';
   if (
+    path.startsWith('/stock/') ||
     path.startsWith('/apps/ecommerce/admin/product-list') ||
     path.startsWith('/apps/ecommerce/admin/product-listing') ||
     path.startsWith('/apps/ecommerce/admin/stock-movements') ||
@@ -585,7 +586,7 @@ export function getRequiredModuleForPath(path: string): ErpModule | null {
   ) {
     return 'products';
   }
-  if (path.startsWith('/apps/ecommerce/admin/purchase-orders')) {
+  if (path.startsWith('/achats/') || path.startsWith('/apps/ecommerce/admin/purchase-orders')) {
     return 'vendors';
   }
   if (path.startsWith('/apps/ecommerce/admin/')) {

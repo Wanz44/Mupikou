@@ -16,13 +16,30 @@ import {
   pushWorkspaceSnapshot,
   validateSyncInput,
 } from './server/neonStore.ts';
+import {
+  createStockArticle,
+  createStockMovement,
+  importStockArticles,
+  importStockWorkbook,
+  listStockArticles,
+  listStockInventory,
+  listStockMovements,
+  listStockWarehouses,
+  updateStockArticle,
+} from './server/stockStore.ts';
 
 async function createApp() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
-  app.get('/api/health', async (_req, res) => {
+  app.get('/api/health', async (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    const claims = verifySessionToken(token);
+    if (!claims) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
     try {
       const status = await getHealthStatus();
       res.status(200).json(status);
@@ -32,6 +49,12 @@ async function createApp() {
   });
 
   app.get('/api/auth', async (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    const claims = verifySessionToken(token);
+    if (!claims) {
+      res.status(401).json({ ok: false, authenticated: false, error: 'Authentication required.' });
+      return;
+    }
     try {
       const info = await getAuthSessionInfo(req.headers.authorization);
       res.status(200).json(info);
@@ -70,13 +93,14 @@ async function createApp() {
         return;
       }
 
+      const token = extractBearerToken(req.headers.authorization);
+      const claims = verifySessionToken(token);
+      if (!claims) {
+        res.status(401).json({ ok: false, error: 'Authentication required.' });
+        return;
+      }
+
       if (action === 'change_password') {
-        const token = extractBearerToken(req.headers.authorization);
-        const claims = verifySessionToken(token);
-        if (!claims) {
-          res.status(401).json({ ok: false, error: 'Authentication required.' });
-          return;
-        }
         const result = await updateAccountPassword(claims, payload.password);
         res.status(result.status).json(result);
         return;
@@ -129,6 +153,121 @@ async function createApp() {
       res.status(500).json({ ok: false, error: 'Failed to sync workspace snapshot' });
     }
   });
+
+  app.get('/api/stock', async (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    const claims = verifySessionToken(token);
+    if (!claims) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+
+    const resource = typeof req.query.resource === 'string' ? req.query.resource.toLowerCase() : 'articles';
+    const params = {
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+      categorie: typeof req.query.categorie === 'string' ? req.query.categorie : undefined,
+      emplacement: typeof req.query.emplacement === 'string' ? req.query.emplacement : undefined,
+      departement: typeof req.query.departement === 'string' ? req.query.departement : undefined,
+      statut: typeof req.query.statut === 'string' ? req.query.statut : undefined,
+      type: typeof req.query.type === 'string' ? req.query.type : undefined,
+      reference: typeof req.query.reference === 'string' ? req.query.reference : undefined,
+      page: typeof req.query.page === 'string' ? req.query.page : undefined,
+      pageSize: typeof req.query.pageSize === 'string' ? req.query.pageSize : undefined,
+    };
+
+    try {
+      const result =
+        resource === 'inventaire'
+          ? await listStockInventory(claims, params)
+          : resource === 'mouvements'
+          ? await listStockMovements(claims, params)
+          : resource === 'emplacements'
+          ? await listStockWarehouses(claims)
+          : await listStockArticles(claims, params);
+
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('GET /api/stock failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service stock.' });
+    }
+  });
+
+  app.post('/api/stock', async (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    const claims = verifySessionToken(token);
+    if (!claims) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+
+    const payload = req.body as Record<string, unknown> | undefined;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
+      return;
+    }
+
+    const action = String(payload.action || 'article').toLowerCase();
+    try {
+      const result =
+        action === 'mouvement'
+          ? await createStockMovement(claims, payload)
+          : action === 'import_workbook'
+          ? await importStockWorkbook(claims, payload)
+          : action === 'import'
+          ? await importStockArticles(claims, payload)
+          : action === 'article'
+          ? await createStockArticle(claims, payload)
+          : null;
+
+      if (!result) {
+        res.status(400).json({ ok: false, error: 'Action stock non prise en charge.' });
+        return;
+      }
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('POST /api/stock failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service stock.' });
+    }
+  });
+
+  const handleUpdateStockArticle: express.RequestHandler = async (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    const claims = verifySessionToken(token);
+    if (!claims) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+
+    const payload = req.body as Record<string, unknown> | undefined;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
+      return;
+    }
+
+    const refParam = typeof req.query.reference === 'string' ? req.query.reference : payload.reference;
+    try {
+      const result = await updateStockArticle(claims, refParam, payload);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('PUT/PATCH /api/stock failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service stock.' });
+    }
+  };
+
+  app.put('/api/stock', handleUpdateStockArticle);
+  app.patch('/api/stock', handleUpdateStockArticle);
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {

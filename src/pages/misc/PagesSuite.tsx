@@ -483,7 +483,7 @@ export function AuthPage({ mode }: { mode: string }) {
             `Arbeitsbereich für ${companyName.trim()} erstellt`
           )
         );
-        navigate('/dashboard/ecommerce');
+        navigate('/dashboard/stock');
         return;
       }
 
@@ -509,7 +509,7 @@ export function AuthPage({ mode }: { mode: string }) {
         return;
       }
       showToast(tr('Signed in to company workspace', 'Connecté à votre espace entreprise', 'Sesión iniciada en el espacio', 'Im Unternehmensbereich angemeldet'));
-      navigate('/dashboard/ecommerce');
+      navigate('/dashboard/stock');
     } finally {
       setSubmitting(false);
     }

@@ -75,6 +75,18 @@ test('Access matrix enforces strict isolation across Administrateur, Responsable
 
 test('Route-to-module mapping classifies ERP, Store, Production, Accounting, and Admin paths', () => {
   assert.equal(getRequiredModuleForPath('/dashboard/ecommerce'), 'dashboard');
+  assert.equal(getRequiredModuleForPath('/dashboard/stock'), 'dashboard');
+  assert.equal(getRequiredModuleForPath('/stock/articles'), 'products');
+  assert.equal(getRequiredModuleForPath('/stock/entrees'), 'products');
+  assert.equal(getRequiredModuleForPath('/stock/sorties'), 'products');
+  assert.equal(getRequiredModuleForPath('/stock/inventaire'), 'products');
+  assert.equal(getRequiredModuleForPath('/stock/entrepots'), 'products');
+  assert.equal(getRequiredModuleForPath('/stock/import-excel'), 'products');
+  assert.equal(getRequiredModuleForPath('/achats/fournisseurs'), 'vendors');
+  assert.equal(getRequiredModuleForPath('/achats/bons-de-commande'), 'vendors');
+  assert.equal(getRequiredModuleForPath('/ventes/commandes'), 'sales');
+  assert.equal(getRequiredModuleForPath('/ventes/factures'), 'sales');
+  assert.equal(getRequiredModuleForPath('/ventes/clients'), 'clients');
   assert.equal(getRequiredModuleForPath('/apps/ecommerce/admin/product-list'), 'products');
   assert.equal(getRequiredModuleForPath('/apps/ecommerce/admin/purchase-orders'), 'vendors');
   assert.equal(getRequiredModuleForPath('/apps/ecommerce/admin/order-list'), 'sales');

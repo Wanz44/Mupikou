@@ -23,6 +23,12 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     const authHeader = req.headers?.authorization;
 
     if (req.method === 'GET') {
+      const token = extractBearerToken(authHeader);
+      const claims = verifySessionToken(token);
+      if (!claims) {
+        res.status(401).json({ ok: false, authenticated: false, error: 'Authentication required.' });
+        return;
+      }
       const info = await getAuthSessionInfo(authHeader);
       res.status(200).json(info);
       return;
@@ -67,13 +73,14 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
         return;
       }
 
+      const token = extractBearerToken(authHeader);
+      const claims = verifySessionToken(token);
+      if (!claims) {
+        res.status(401).json({ ok: false, error: 'Authentication required.' });
+        return;
+      }
+
       if (action === 'change_password') {
-        const token = extractBearerToken(authHeader);
-        const claims = verifySessionToken(token);
-        if (!claims) {
-          res.status(401).json({ ok: false, error: 'Authentication required.' });
-          return;
-        }
         const result = await updateAccountPassword(claims, payload.password);
         res.status(result.status).json(result);
         return;

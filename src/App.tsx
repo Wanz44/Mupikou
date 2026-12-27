@@ -21,6 +21,14 @@ import { ManufacturingApp } from './pages/apps/ManufacturingApp';
 import { AccountingApp } from './pages/apps/AccountingApp';
 import { ErpAdminRbacApp } from './pages/apps/ErpAdminRbacApp';
 import {
+  NeonStockArticlesPage,
+  NeonStockDashboardPage,
+  NeonStockImportPage,
+  NeonStockInventoryPage,
+  NeonStockMovementsPage,
+  NeonStockWarehousesPage,
+} from './pages/apps/NeonStockPages';
+import {
   EmailApp,
   ChatApp,
   CalendarAndSchedulerApp,
@@ -37,11 +45,33 @@ import {
 } from './pages/misc/PagesSuite';
 
 function AuroraRouteSwitch() {
-  const { currentPath } = useAurora();
+  const { currentPath, isAuthenticated, authChecking, navigate, tr } = useAurora();
   const path = currentPath === '/' ? '/dashboard/ecommerce' : currentPath;
+  const isAuthRoute = path.startsWith('/authentication/');
+
+  React.useEffect(() => {
+    if (!authChecking && !isAuthenticated && !isAuthRoute) {
+      navigate('/authentication/default/jwt/login');
+    }
+  }, [authChecking, isAuthenticated, isAuthRoute, navigate]);
+
+  if (authChecking || (!isAuthenticated && !isAuthRoute)) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-[var(--aurora-surface-subtle)] text-slate-600 dark:text-slate-300">
+        <div
+          className="w-8 h-8 rounded-full border-2 border-[var(--aurora-border)] border-t-[var(--aurora-primary)] animate-spin"
+          role="status"
+          aria-label={tr('Checking session...', 'Vérification de la session...', 'Verificando sesión...', 'Sitzung wird geprüft...')}
+        />
+        <span className="text-xs font-medium">
+          {tr('Checking session...', 'Vérification de la session...', 'Verificando sesión...', 'Sitzung wird geprüft...')}
+        </span>
+      </div>
+    );
+  }
 
   // Standalone Auth & Error 404 routes
-  if (path.startsWith('/authentication/')) {
+  if (isAuthRoute) {
     const mode = path.split('/').pop() || 'login';
     return <AuthPage mode={mode} />;
   }
@@ -52,6 +82,18 @@ function AuroraRouteSwitch() {
   let content: React.ReactNode = <EcommerceDashboard />;
 
   if (path === '/dashboard/ecommerce') content = <EcommerceDashboard />;
+  else if (path === '/dashboard/stock') content = <NeonStockDashboardPage />;
+  else if (path === '/stock/articles') content = <NeonStockArticlesPage />;
+  else if (path === '/stock/entrees') content = <NeonStockMovementsPage mode="entree" />;
+  else if (path === '/stock/sorties') content = <NeonStockMovementsPage mode="sortie" />;
+  else if (path === '/stock/inventaire') content = <NeonStockInventoryPage />;
+  else if (path === '/stock/entrepots') content = <NeonStockWarehousesPage />;
+  else if (path === '/stock/import-excel') content = <NeonStockImportPage />;
+  else if (path === '/achats/fournisseurs' || path === '/achats/bons-de-commande') {
+    content = <EcommerceAdminApp subRoute="purchase-orders" />;
+  } else if (path === '/ventes/commandes') content = <EcommerceAdminApp subRoute="order-list" />;
+  else if (path === '/ventes/factures') content = <InvoiceApp subRoute="list" />;
+  else if (path === '/ventes/clients') content = <CrmApp subRoute="deals" />;
   else if (path === '/dashboard/project') content = <ProjectDashboard />;
   else if (path === '/dashboard/crm') content = <CrmDashboard />;
   else if (path === '/dashboard/analytics') content = <AnalyticsDashboard />;

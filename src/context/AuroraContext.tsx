@@ -155,6 +155,7 @@ interface AuroraContextValue {
   searchOpen: boolean;
   setSearchOpen: (v: boolean) => void;
   authUser: AuthUserInfo | null;
+  authChecking: boolean;
   isAuthenticated: boolean;
   registerCompany: (input: {
     name: string;
@@ -165,6 +166,7 @@ interface AuroraContextValue {
   loginCompany: (input: { email: string; password: string }) => Promise<AuthActionResult>;
   changePassword: (newPassword: string) => Promise<AuthActionResult>;
   logoutCompany: () => void;
+  getAuthToken: () => string | null;
   products: ProductItem[];
   addProduct: (p: Omit<ProductItem, 'id'>) => void;
   stockMovements: StockMovement[];
@@ -401,6 +403,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUserInfo | null>(null);
+  const [authChecking, setAuthChecking] = useState<boolean>(true);
   const authTokenRef = React.useRef<string | null>(null);
 
   const [products, setProducts] = useState<ProductItem[]>(() =>
@@ -682,9 +685,18 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const pendingQueueRef = React.useRef<PendingSyncOp[]>(pendingQueue);
   pendingQueueRef.current = pendingQueue;
 
-  const refreshHealthStatus = useCallback(async () => {
+  const refreshHealthStatus = useCallback(async (tokenOverride?: string) => {
+    const activeToken = tokenOverride || authTokenRef.current;
+    if (!activeToken) return;
     try {
-      const res = await fetch('/api/health');
+      const res = await fetch('/api/health', {
+        headers: { Authorization: `Bearer ${activeToken}` },
+      });
+      if (res.status === 401) {
+        authTokenRef.current = null;
+        setAuthUser(null);
+        return;
+      }
       if (!res.ok) return;
       const health = (await res.json()) as {
         databaseConfigured?: boolean;
@@ -723,7 +735,6 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       const activeWorkspaceId = options?.workspaceIdOverride || syncMeta.workspaceId;
 
       if (!activeToken) {
-        await refreshHealthStatus();
         if (manual) {
           showToast(
             tr(
@@ -850,6 +861,11 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
             });
           }
 
+          if (pushRes.status === 401) {
+            authTokenRef.current = null;
+            setAuthUser(null);
+            return;
+          }
           if (!pushRes.ok) throw new Error(`Sync push status ${pushRes.status}`);
           const pushData = (await pushRes.json()) as {
             ok: boolean;
@@ -936,11 +952,13 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         }
         authTokenRef.current = data.token;
         setAuthUser(data.user);
+        setAuthChecking(false);
         setSyncMeta((prev) => ({
           ...prev,
           workspaceId: data.user!.workspaceId,
           version: 0,
         }));
+        void refreshHealthStatus(data.token);
         void performSync({
           manual: false,
           tokenOverride: data.token,
@@ -951,7 +969,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: 'Network error during registration.' };
       }
     },
-    [performSync]
+    [performSync, refreshHealthStatus]
   );
 
   const loginCompany = useCallback(
@@ -968,11 +986,13 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         }
         authTokenRef.current = data.token;
         setAuthUser(data.user);
+        setAuthChecking(false);
         setSyncMeta((prev) => ({
           ...prev,
           workspaceId: data.user!.workspaceId,
           version: 0,
         }));
+        void refreshHealthStatus(data.token);
         void performSync({
           manual: false,
           tokenOverride: data.token,
@@ -983,7 +1003,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: 'Network error during sign in.' };
       }
     },
-    [performSync]
+    [performSync, refreshHealthStatus]
   );
 
   const changePassword = useCallback(async (newPassword: string): Promise<AuthActionResult> => {
@@ -1010,14 +1030,22 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const getAuthToken = useCallback(() => authTokenRef.current, []);
+
   const logoutCompany = useCallback(() => {
     authTokenRef.current = null;
     setAuthUser(null);
+    setAuthChecking(false);
     setSyncMeta((prev) => ({
       ...prev,
       workspaceId: DEFAULT_SYNC_META.workspaceId,
       version: 0,
     }));
+    if (window.location.pathname !== '/authentication/default/jwt/login') {
+      window.history.pushState({}, '', '/authentication/default/jwt/login');
+    }
+    setCurrentPath('/authentication/default/jwt/login');
+    window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
   useEffect(() => {
@@ -1039,7 +1067,41 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (initialHealthDoneRef.current) return;
     initialHealthDoneRef.current = true;
-    void refreshHealthStatus();
+    const token = authTokenRef.current;
+    if (!token) {
+      setAuthUser(null);
+      setAuthChecking(false);
+      return;
+    }
+    (async () => {
+      try {
+        const res = await fetch('/api/auth', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) {
+          authTokenRef.current = null;
+          setAuthUser(null);
+          return;
+        }
+        const data = (await res.json()) as {
+          ok: boolean;
+          authenticated?: boolean;
+          user?: AuthUserInfo | null;
+        };
+        if (data.ok && data.authenticated && data.user) {
+          setAuthUser(data.user);
+          void refreshHealthStatus(token);
+        } else {
+          authTokenRef.current = null;
+          setAuthUser(null);
+        }
+      } catch {
+        authTokenRef.current = null;
+        setAuthUser(null);
+      } finally {
+        setAuthChecking(false);
+      }
+    })();
   }, [refreshHealthStatus]);
 
   useEffect(() => {
@@ -1920,11 +1982,13 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         searchOpen,
         setSearchOpen,
         authUser,
+        authChecking,
         isAuthenticated: Boolean(authUser),
         registerCompany,
         loginCompany,
         changePassword,
         logoutCompany,
+        getAuthToken,
         products,
         addProduct,
         stockMovements,

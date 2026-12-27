@@ -115,17 +115,30 @@ export function StockValuationStrip({
   );
 }
 
-export function StockMovementsView({ tabBar }: { tabBar: React.ReactNode }) {
+export function StockMovementsView({
+  tabBar,
+  initialFilter = 'All',
+}: {
+  tabBar: React.ReactNode;
+  initialFilter?: 'All' | StockMovementType;
+}) {
   const { products, stockMovements, adjustProductStock, settings, showToast, tr } = useAurora();
   const lang = settings.language;
 
-  const [typeFilter, setTypeFilter] = useState<'All' | StockMovementType>('All');
+  const [typeFilter, setTypeFilter] = useState<'All' | StockMovementType>(initialFilter);
   const [query, setQuery] = useState('');
   const [selectedProdId, setSelectedProdId] = useState(products[0]?.id || '1');
   const [warehouse, setWarehouse] = useState<WarehouseName>('Kinshasa');
-  const [movType, setMovType] = useState<'Inbound' | 'Adjustment' | 'Return'>('Adjustment');
+  const [movType, setMovType] = useState<'Inbound' | 'Adjustment' | 'Return'>(
+    initialFilter === 'Inbound' ? 'Inbound' : 'Adjustment'
+  );
   const [deltaStr, setDeltaStr] = useState('5');
   const [reason, setReason] = useState('');
+
+  React.useEffect(() => {
+    setTypeFilter(initialFilter);
+    setMovType(initialFilter === 'Inbound' ? 'Inbound' : 'Adjustment');
+  }, [initialFilter]);
 
   const filteredMovements = useMemo(() => {
     const q = query.trim().toLowerCase();

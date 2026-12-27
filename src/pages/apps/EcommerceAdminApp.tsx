@@ -54,9 +54,15 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
   const [alertsOnly, setAlertsOnly] = useState(false);
 
   // CSV Import panel state
-  const [csvDrawerOpen, setCsvDrawerOpen] = useState(false);
+  const [csvDrawerOpen, setCsvDrawerOpen] = useState(subRoute === 'import-excel');
   const [csvText, setCsvText] = useState('SKU,Stock\nAUR-SM-12,18\nAUR-RR-03,24');
   const [csvWarehouse, setCsvWarehouse] = useState<WarehouseName>('Kinshasa');
+
+  React.useEffect(() => {
+    if (subRoute === 'import-excel') {
+      setCsvDrawerOpen(true);
+    }
+  }, [subRoute]);
 
   // New Product form
   const [prodName, setProdName] = useState('');
@@ -285,8 +291,16 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
     </div>
   );
 
+  if (subRoute === 'stock-in') {
+    return <StockMovementsView tabBar={tabBar} initialFilter="Inbound" />;
+  }
+
+  if (subRoute === 'stock-out') {
+    return <StockMovementsView tabBar={tabBar} initialFilter="Order" />;
+  }
+
   if (subRoute === 'stock-movements') {
-    return <StockMovementsView tabBar={tabBar} />;
+    return <StockMovementsView tabBar={tabBar} initialFilter="All" />;
   }
 
   if (subRoute === 'warehouses') {
