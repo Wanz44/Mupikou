@@ -77,7 +77,11 @@ export interface StockErrorResult {
 type SqlClient = NeonQueryFunction<false, false>;
 
 function getDatabaseUrl(): string {
-  return (process.env.DATABASE_URL || '').trim();
+  const raw = (process.env.DATABASE_URL || '').trim();
+  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
+    return raw.slice(1, -1).trim();
+  }
+  return raw;
 }
 
 export function isStockDatabaseConfigured(): boolean {
@@ -122,21 +126,48 @@ function isValidIsoDate(raw: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(raw);
 }
 
-function readPgErrorInfo(err: unknown): { code: string; message: string; detail: string } {
+interface PgErrorInfo {
+  code: string;
+  message: string;
+  detail: string;
+  hint: string;
+  table: string;
+  column: string;
+}
+
+function readPgErrorInfo(err: unknown): PgErrorInfo {
   if (!err || typeof err !== 'object') {
-    return { code: '', message: String(err || ''), detail: '' };
+    return { code: '', message: String(err || ''), detail: '', hint: '', table: '', column: '' };
   }
-  const e = err as { code?: unknown; message?: unknown; detail?: unknown; cause?: unknown };
-  const cause = e.cause && typeof e.cause === 'object' ? (e.cause as { code?: unknown; message?: unknown; detail?: unknown }) : undefined;
+  const e = err as {
+    code?: unknown;
+    message?: unknown;
+    detail?: unknown;
+    hint?: unknown;
+    table?: unknown;
+    column?: unknown;
+    cause?: unknown;
+    sourceError?: unknown;
+  };
+  const nested =
+    (e.cause && typeof e.cause === 'object' ? e.cause : undefined) ??
+    (e.sourceError && typeof e.sourceError === 'object' ? e.sourceError : undefined);
+  const c = nested as
+    | { code?: unknown; message?: unknown; detail?: unknown; hint?: unknown; table?: unknown; column?: unknown }
+    | undefined;
   return {
-    code: String(e.code || cause?.code || ''),
-    message: String(e.message || cause?.message || ''),
-    detail: String(e.detail || cause?.detail || ''),
+    code: String(e.code || c?.code || ''),
+    message: String(e.message || c?.message || ''),
+    detail: String(e.detail || c?.detail || ''),
+    hint: String(e.hint || c?.hint || ''),
+    table: String(e.table || c?.table || ''),
+    column: String(e.column || c?.column || ''),
   };
 }
 
 export function mapStockDatabaseError(err: unknown): StockErrorResult {
-  const { code, message, detail } = readPgErrorInfo(err);
+  const info = readPgErrorInfo(err);
+  const { code, message, detail, hint, table, column } = info;
   const combined = `${message} ${detail}`.trim();
 
   if (/stock insuffisant/i.test(combined)) {
@@ -177,22 +208,98 @@ export function mapStockDatabaseError(err: unknown): StockErrorResult {
       ok: false,
       status: 400,
       code: 'INVALID_SYNTAX',
-      error: 'Format de données invalide.',
+      error: `Format de données invalide (${code})${message ? ` : ${message}` : ''}.`,
     };
   }
   if (code === '42P01' || code === '3F000') {
+    console.error('[stockStore] Schema/table missing:', { code, message, detail, hint });
     return {
       ok: false,
       status: 500,
       code: 'SCHEMA_MISSING',
-      error: 'Schéma ou table stock introuvable dans Neon PostgreSQL.',
+      error: `Schéma ou table stock introuvable dans Neon PostgreSQL (${code})${message ? ` : ${message}` : ''}.`,
     };
   }
+  if (code === '42703') {
+    console.error('[stockStore] Undefined column:', { code, message, table, column, hint });
+    return {
+      ok: false,
+      status: 500,
+      code: 'UNDEFINED_COLUMN',
+      error: `Colonne introuvable dans le schéma stock (${code})${message ? ` : ${message}` : ''}.`,
+    };
+  }
+  if (code === '42883' || code === '42804' || code === '42P18' || code === '42P08') {
+    console.error('[stockStore] SQL type mismatch:', { code, message, detail, hint });
+    return {
+      ok: false,
+      status: 500,
+      code: 'SQL_TYPE_MISMATCH',
+      error: `Incompatibilité de type SQL sur la base Neon (${code})${message ? ` : ${message}` : ''}.`,
+    };
+  }
+  if (code === '42501') {
+    console.error('[stockStore] Insufficient privilege:', { code, message, detail });
+    return {
+      ok: false,
+      status: 500,
+      code: 'INSUFFICIENT_PRIVILEGE',
+      error: 'Accès refusé par PostgreSQL sur le schéma stock (permissions SQL insuffisantes, code 42501).',
+    };
+  }
+  if (code === '42601') {
+    console.error('[stockStore] SQL syntax error:', { code, message, detail });
+    return {
+      ok: false,
+      status: 500,
+      code: 'SQL_SYNTAX_ERROR',
+      error: 'Erreur de syntaxe SQL lors de la lecture Neon (code 42601).',
+    };
+  }
+  if (code === '28P01' || code === '28000') {
+    console.error('[stockStore] Database authentication failed:', { code });
+    return {
+      ok: false,
+      status: 500,
+      code: 'DB_AUTH_FAILED',
+      error: `Authentification refusée par Neon PostgreSQL (vérifiez DATABASE_URL, code ${code}).`,
+    };
+  }
+  if (code === '3D000') {
+    console.error('[stockStore] Database not found:', { code });
+    return {
+      ok: false,
+      status: 500,
+      code: 'DB_NOT_FOUND',
+      error: 'Base de données introuvable dans DATABASE_URL (code 3D000).',
+    };
+  }
+  if (
+    code === '08001' ||
+    code === '08006' ||
+    code === '08003' ||
+    code === '57P01' ||
+    code === 'ENOTFOUND' ||
+    code === 'ECONNREFUSED' ||
+    code === 'ETIMEDOUT' ||
+    /fetch failed|network|enotfound|econnrefused|etimedout|connect/i.test(message)
+  ) {
+    console.error('[stockStore] Neon connection error:', { code, message });
+    return {
+      ok: false,
+      status: 503,
+      code: code || 'DB_CONNECTION_ERROR',
+      error: `Connexion à Neon PostgreSQL impossible${code ? ` (${code})` : ''}. Vérifiez DATABASE_URL et l’état de la base.`,
+    };
+  }
+
+  console.error('[stockStore] Unexpected database error:', { code, message, detail, hint, table, column });
+  const suffix = code ? ` (code ${code})` : '';
   return {
     ok: false,
     status: 500,
     code: code || 'DATABASE_ERROR',
-    error: 'Erreur lors de la communication avec la base Neon PostgreSQL.',
+    error: `Erreur lors de la communication avec la base Neon PostgreSQL${suffix}.`,
   };
 }
 
@@ -294,47 +401,35 @@ export async function listStockArticles(
       SELECT COUNT(*)::int AS total
       FROM stock.articles
       WHERE company_id = ${companyId}
-        AND (${searchPattern} = '' OR (
-          reference ILIKE ${searchPattern}
-          OR designation ILIKE ${searchPattern}
-          OR COALESCE(code_couleur, '') ILIKE ${searchPattern}
-          OR COALESCE(categorie, '') ILIKE ${searchPattern}
-          OR COALESCE(emplacement, '') ILIKE ${searchPattern}
-          OR COALESCE(departement, '') ILIKE ${searchPattern}
+        AND (${searchPattern}::text = '' OR (
+          COALESCE(reference::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(designation::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(code_couleur::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(categorie::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(emplacement::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(departement::text, '') ILIKE ${searchPattern}::text
         ))
-        AND (${categorie} = '' OR categorie = ${categorie})
-        AND (${emplacement} = '' OR emplacement = ${emplacement})
-        AND (${departement} = '' OR departement = ${departement})
+        AND (${categorie}::text = '' OR COALESCE(categorie::text, '') = ${categorie}::text)
+        AND (${emplacement}::text = '' OR COALESCE(emplacement::text, '') = ${emplacement}::text)
+        AND (${departement}::text = '' OR COALESCE(departement::text, '') = ${departement}::text)
     `) as Array<{ total: number }>;
 
     const items = (await sql`
-      SELECT
-        company_id,
-        reference,
-        code_couleur,
-        designation,
-        categorie,
-        seuil_alerte,
-        stock_initial,
-        unite,
-        departement,
-        emplacement,
-        remarque,
-        updated_at
+      SELECT *
       FROM stock.articles
       WHERE company_id = ${companyId}
-        AND (${searchPattern} = '' OR (
-          reference ILIKE ${searchPattern}
-          OR designation ILIKE ${searchPattern}
-          OR COALESCE(code_couleur, '') ILIKE ${searchPattern}
-          OR COALESCE(categorie, '') ILIKE ${searchPattern}
-          OR COALESCE(emplacement, '') ILIKE ${searchPattern}
-          OR COALESCE(departement, '') ILIKE ${searchPattern}
+        AND (${searchPattern}::text = '' OR (
+          COALESCE(reference::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(designation::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(code_couleur::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(categorie::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(emplacement::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(departement::text, '') ILIKE ${searchPattern}::text
         ))
-        AND (${categorie} = '' OR categorie = ${categorie})
-        AND (${emplacement} = '' OR emplacement = ${emplacement})
-        AND (${departement} = '' OR departement = ${departement})
-      ORDER BY updated_at DESC NULLS LAST, reference ASC
+        AND (${categorie}::text = '' OR COALESCE(categorie::text, '') = ${categorie}::text)
+        AND (${emplacement}::text = '' OR COALESCE(emplacement::text, '') = ${emplacement}::text)
+        AND (${departement}::text = '' OR COALESCE(departement::text, '') = ${departement}::text)
+      ORDER BY reference ASC
       LIMIT ${pageSize}
       OFFSET ${offset}
     `) as StockArticleRow[];
@@ -408,8 +503,8 @@ export async function listStockInventory(
         COALESCE(SUM(entrees), 0)::float8 AS total_entrees,
         COALESCE(SUM(sorties), 0)::float8 AS total_sorties,
         COALESCE(SUM(stock_final), 0)::float8 AS total_stock_final,
-        COUNT(*) FILTER (WHERE stock_final <= seuil_alerte AND stock_final > 0)::int AS alert_count,
-        COUNT(*) FILTER (WHERE stock_final <= 0)::int AS rupture_count
+        COUNT(*) FILTER (WHERE COALESCE(stock_final, 0) <= COALESCE(seuil_alerte, 0) AND COALESCE(stock_final, 0) > 0)::int AS alert_count,
+        COUNT(*) FILTER (WHERE COALESCE(stock_final, 0) <= 0)::int AS rupture_count
       FROM stock.inventaire
       WHERE company_id = ${companyId}
     `) as Array<{
@@ -425,52 +520,36 @@ export async function listStockInventory(
       SELECT COUNT(*)::int AS total
       FROM stock.inventaire
       WHERE company_id = ${companyId}
-        AND (${searchPattern} = '' OR (
-          reference ILIKE ${searchPattern}
-          OR designation ILIKE ${searchPattern}
-          OR COALESCE(code_couleur, '') ILIKE ${searchPattern}
-          OR COALESCE(categorie, '') ILIKE ${searchPattern}
-          OR COALESCE(emplacement, '') ILIKE ${searchPattern}
-          OR COALESCE(departement, '') ILIKE ${searchPattern}
+        AND (${searchPattern}::text = '' OR (
+          COALESCE(reference::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(designation::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(code_couleur::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(categorie::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(emplacement::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(departement::text, '') ILIKE ${searchPattern}::text
         ))
-        AND (${categorie} = '' OR categorie = ${categorie})
-        AND (${emplacement} = '' OR emplacement = ${emplacement})
-        AND (${departement} = '' OR departement = ${departement})
-        AND (${statut} = '' OR statut = ${statut})
+        AND (${categorie}::text = '' OR COALESCE(categorie::text, '') = ${categorie}::text)
+        AND (${emplacement}::text = '' OR COALESCE(emplacement::text, '') = ${emplacement}::text)
+        AND (${departement}::text = '' OR COALESCE(departement::text, '') = ${departement}::text)
+        AND (${statut}::text = '' OR COALESCE(statut::text, '') = ${statut}::text)
     `) as Array<{ total: number }>;
 
     const items = (await sql`
-      SELECT
-        company_id,
-        reference,
-        code_couleur,
-        designation,
-        categorie,
-        seuil_alerte,
-        stock_initial,
-        unite,
-        departement,
-        emplacement,
-        remarque,
-        updated_at,
-        entrees,
-        sorties,
-        stock_final,
-        statut
+      SELECT *
       FROM stock.inventaire
       WHERE company_id = ${companyId}
-        AND (${searchPattern} = '' OR (
-          reference ILIKE ${searchPattern}
-          OR designation ILIKE ${searchPattern}
-          OR COALESCE(code_couleur, '') ILIKE ${searchPattern}
-          OR COALESCE(categorie, '') ILIKE ${searchPattern}
-          OR COALESCE(emplacement, '') ILIKE ${searchPattern}
-          OR COALESCE(departement, '') ILIKE ${searchPattern}
+        AND (${searchPattern}::text = '' OR (
+          COALESCE(reference::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(designation::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(code_couleur::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(categorie::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(emplacement::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(departement::text, '') ILIKE ${searchPattern}::text
         ))
-        AND (${categorie} = '' OR categorie = ${categorie})
-        AND (${emplacement} = '' OR emplacement = ${emplacement})
-        AND (${departement} = '' OR departement = ${departement})
-        AND (${statut} = '' OR statut = ${statut})
+        AND (${categorie}::text = '' OR COALESCE(categorie::text, '') = ${categorie}::text)
+        AND (${emplacement}::text = '' OR COALESCE(emplacement::text, '') = ${emplacement}::text)
+        AND (${departement}::text = '' OR COALESCE(departement::text, '') = ${departement}::text)
+        AND (${statut}::text = '' OR COALESCE(statut::text, '') = ${statut}::text)
       ORDER BY stock_final ASC, reference ASC
       LIMIT ${pageSize}
       OFFSET ${offset}
@@ -543,13 +622,13 @@ export async function listStockMovements(
       LEFT JOIN stock.articles a
         ON a.company_id = m.company_id AND a.reference = m.reference
       WHERE m.company_id = ${companyId}
-        AND (${typeFilter} = '' OR m.type = ${typeFilter})
-        AND (${referenceFilter} = '' OR m.reference = ${referenceFilter})
-        AND (${searchPattern} = '' OR (
-          m.reference ILIKE ${searchPattern}
-          OR COALESCE(a.designation, '') ILIKE ${searchPattern}
-          OR COALESCE(m.remarque, '') ILIKE ${searchPattern}
-          OR COALESCE(m.cree_par, '') ILIKE ${searchPattern}
+        AND (${typeFilter}::text = '' OR COALESCE(m.type::text, '') = ${typeFilter}::text)
+        AND (${referenceFilter}::text = '' OR COALESCE(m.reference::text, '') = ${referenceFilter}::text)
+        AND (${searchPattern}::text = '' OR (
+          COALESCE(m.reference::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(a.designation::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(m.remarque::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(m.cree_par::text, '') ILIKE ${searchPattern}::text
         ))
     `) as Array<{ total: number }>;
 
@@ -571,13 +650,13 @@ export async function listStockMovements(
       LEFT JOIN stock.articles a
         ON a.company_id = m.company_id AND a.reference = m.reference
       WHERE m.company_id = ${companyId}
-        AND (${typeFilter} = '' OR m.type = ${typeFilter})
-        AND (${referenceFilter} = '' OR m.reference = ${referenceFilter})
-        AND (${searchPattern} = '' OR (
-          m.reference ILIKE ${searchPattern}
-          OR COALESCE(a.designation, '') ILIKE ${searchPattern}
-          OR COALESCE(m.remarque, '') ILIKE ${searchPattern}
-          OR COALESCE(m.cree_par, '') ILIKE ${searchPattern}
+        AND (${typeFilter}::text = '' OR COALESCE(m.type::text, '') = ${typeFilter}::text)
+        AND (${referenceFilter}::text = '' OR COALESCE(m.reference::text, '') = ${referenceFilter}::text)
+        AND (${searchPattern}::text = '' OR (
+          COALESCE(m.reference::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(a.designation::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(m.remarque::text, '') ILIKE ${searchPattern}::text
+          OR COALESCE(m.cree_par::text, '') ILIKE ${searchPattern}::text
         ))
       ORDER BY m.date_mouvement DESC, m.created_at DESC, m.id DESC
       LIMIT ${pageSize}
@@ -611,18 +690,18 @@ export async function listStockWarehouses(
   try {
     const items = (await sql`
       SELECT
-        COALESCE(NULLIF(TRIM(emplacement), ''), 'Non assigné') AS emplacement,
-        COALESCE(NULLIF(TRIM(departement), ''), 'Général') AS departement,
+        COALESCE(NULLIF(TRIM(emplacement::text), ''), 'Non assigné') AS emplacement,
+        COALESCE(NULLIF(TRIM(departement::text), ''), 'Général') AS departement,
         COUNT(*)::int AS articles_count,
         COALESCE(SUM(entrees), 0)::float8 AS total_entrees,
         COALESCE(SUM(sorties), 0)::float8 AS total_sorties,
         COALESCE(SUM(stock_final), 0)::float8 AS total_stock_final,
-        COUNT(*) FILTER (WHERE stock_final <= seuil_alerte)::int AS alert_count
+        COUNT(*) FILTER (WHERE COALESCE(stock_final, 0) <= COALESCE(seuil_alerte, 0))::int AS alert_count
       FROM stock.inventaire
       WHERE company_id = ${claims.companyId}
       GROUP BY
-        COALESCE(NULLIF(TRIM(emplacement), ''), 'Non assigné'),
-        COALESCE(NULLIF(TRIM(departement), ''), 'Général')
+        COALESCE(NULLIF(TRIM(emplacement::text), ''), 'Non assigné'),
+        COALESCE(NULLIF(TRIM(departement::text), ''), 'Général')
       ORDER BY emplacement ASC, departement ASC
     `) as StockWarehouseRow[];
 

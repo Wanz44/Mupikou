@@ -83,6 +83,38 @@ test('mapStockDatabaseError maps standard PostgreSQL error codes', () => {
   const missingSchema = mapStockDatabaseError({ code: '3F000', message: 'schema does not exist' });
   assert.equal(missingSchema.status, 500);
   assert.equal(missingSchema.code, 'SCHEMA_MISSING');
+
+  const missingCol = mapStockDatabaseError({ code: '42703', message: 'column "updated_at" does not exist' });
+  assert.equal(missingCol.status, 500);
+  assert.equal(missingCol.code, 'UNDEFINED_COLUMN');
+  assert.match(missingCol.error, /42703/);
+
+  const typeMismatch = mapStockDatabaseError({ code: '42883', message: 'operator does not exist' });
+  assert.equal(typeMismatch.status, 500);
+  assert.equal(typeMismatch.code, 'SQL_TYPE_MISMATCH');
+  assert.match(typeMismatch.error, /42883/);
+
+  const privilege = mapStockDatabaseError({ code: '42501', message: 'permission denied for view inventaire' });
+  assert.equal(privilege.status, 500);
+  assert.equal(privilege.code, 'INSUFFICIENT_PRIVILEGE');
+  assert.match(privilege.error, /42501/);
+
+  const authFail = mapStockDatabaseError({ code: '28P01', message: 'password authentication failed' });
+  assert.equal(authFail.status, 500);
+  assert.equal(authFail.code, 'DB_AUTH_FAILED');
+
+  const dbNotFound = mapStockDatabaseError({ code: '3D000', message: 'database does not exist' });
+  assert.equal(dbNotFound.status, 500);
+  assert.equal(dbNotFound.code, 'DB_NOT_FOUND');
+
+  const netErr = mapStockDatabaseError({ sourceError: { code: 'ENOTFOUND', message: 'fetch failed' } });
+  assert.equal(netErr.status, 503);
+  assert.equal(netErr.code, 'ENOTFOUND');
+
+  const unknown = mapStockDatabaseError({ code: 'XX999', message: 'boom' });
+  assert.equal(unknown.status, 500);
+  assert.equal(unknown.code, 'XX999');
+  assert.match(unknown.error, /XX999/);
 });
 
 test('validateArticlePayload validates required fields and non-negative numeric values', () => {
