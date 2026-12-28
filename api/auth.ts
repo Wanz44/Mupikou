@@ -1,14 +1,13 @@
 import {
   buildClearSessionCookieHeader,
   buildSessionCookieHeader,
-  extractSessionToken,
   getAuthSessionInfo,
   isHttpsRequest,
   isTrustedCookieRequest,
   loginCompanyAccount,
   registerCompanyAccount,
+  resolveActiveSession,
   updateAccountPassword,
-  verifySessionToken,
 } from '../server/auth.ts';
 
 interface VercelLikeRequest {
@@ -29,13 +28,15 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     const isHttps = isHttpsRequest(req);
 
     if (req.method === 'GET') {
-      const token = extractSessionToken(req.headers);
-      const claims = verifySessionToken(token);
-      if (!claims) {
+      const session = await resolveActiveSession(req.headers);
+      if (!session) {
+        if (res.setHeader) {
+          res.setHeader('Set-Cookie', buildClearSessionCookieHeader(isHttps));
+        }
         res.status(401).json({ ok: false, authenticated: false, error: 'Authentication required.' });
         return;
       }
-      const info = await getAuthSessionInfo(req.headers);
+      const info = await getAuthSessionInfo(req.headers, session);
       if (info.token && res.setHeader) {
         res.setHeader('Set-Cookie', buildSessionCookieHeader(info.token, isHttps));
       }
@@ -101,15 +102,17 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
         return;
       }
 
-      const token = extractSessionToken(req.headers);
-      const claims = verifySessionToken(token);
-      if (!claims) {
+      const session = await resolveActiveSession(req.headers);
+      if (!session) {
+        if (res.setHeader) {
+          res.setHeader('Set-Cookie', buildClearSessionCookieHeader(isHttps));
+        }
         res.status(401).json({ ok: false, error: 'Authentication required.' });
         return;
       }
 
       if (action === 'change_password') {
-        const result = await updateAccountPassword(claims, payload.password);
+        const result = await updateAccountPassword(session.claims, payload.password);
         res.status(result.status).json(result);
         return;
       }

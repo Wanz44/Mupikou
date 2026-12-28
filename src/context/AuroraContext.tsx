@@ -137,6 +137,8 @@ export interface AuthUserInfo {
   companyName: string;
   workspaceId: string;
   role: 'owner' | 'member';
+  rbacRoleId?: string;
+  actif?: boolean;
 }
 
 interface AuthActionResult {
@@ -487,12 +489,36 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   );
 
   const activeEmployee = React.useMemo(() => {
+    if (authUser) {
+      const effectiveRoleId = authUser.role === 'owner' ? 'role_admin' : authUser.rbacRoleId || 'role_sales';
+      return {
+        id: authUser.id,
+        name: authUser.name,
+        email: authUser.email,
+        roleId: effectiveRoleId,
+        department: authUser.companyName,
+        location: authUser.role === 'owner' ? 'Propriétaire' : 'Membre',
+        status: (authUser.actif === false ? 'Suspended' : 'Active') as 'Active' | 'Suspended',
+      };
+    }
     return employees.find((e) => e.id === activeEmployeeId) || employees[0] || INITIAL_ERP_EMPLOYEES[0];
-  }, [employees, activeEmployeeId]);
+  }, [authUser, employees, activeEmployeeId]);
 
   const activeRole = React.useMemo(() => {
+    if (authUser) {
+      const effectiveRoleId = authUser.role === 'owner' ? 'role_admin' : authUser.rbacRoleId || 'role_sales';
+      if (effectiveRoleId === 'role_admin') {
+        return INITIAL_ERP_ROLES.find((r) => r.id === 'role_admin') || INITIAL_ERP_ROLES[0];
+      }
+      return (
+        INITIAL_ERP_ROLES.find((r) => r.id === effectiveRoleId) ||
+        roles.find((r) => r.id === effectiveRoleId) ||
+        INITIAL_ERP_ROLES.find((r) => r.id === 'role_sales') ||
+        INITIAL_ERP_ROLES[0]
+      );
+    }
     return roles.find((r) => r.id === activeEmployee.roleId) || roles[0] || INITIAL_ERP_ROLES[0];
-  }, [roles, activeEmployee.roleId]);
+  }, [authUser, roles, activeEmployee.roleId]);
 
   const can = useCallback(
     (action: ErpAction, module: ErpModule) => hasPermission(activeRole, action, module),
@@ -755,6 +781,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           Authorization: `Bearer ${activeToken}`,
         };
         const pullRes = await fetch(`/api/sync?workspaceId=${encodeURIComponent(activeWorkspaceId)}`, {
+          credentials: 'same-origin',
           headers: authHeaders,
         });
         if (pullRes.status === 401) {
@@ -824,6 +851,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
 
           let pushRes = await fetch('/api/sync', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {
               'Content-Type': 'application/json',
               ...authHeaders,
@@ -848,6 +876,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
 
             pushRes = await fetch('/api/sync', {
               method: 'POST',
+              credentials: 'same-origin',
               headers: {
                 'Content-Type': 'application/json',
                 ...authHeaders,
@@ -864,6 +893,13 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           if (pushRes.status === 401) {
             authTokenRef.current = null;
             setAuthUser(null);
+            return;
+          }
+          if (pushRes.status === 403) {
+            const errBody = (await pushRes.json().catch(() => ({}))) as { error?: string };
+            if (manual) {
+              showToast(errBody.error || tr('Permission denied for sync.', 'Permission refusée pour la synchronisation.'));
+            }
             return;
           }
           if (!pushRes.ok) throw new Error(`Sync push status ${pushRes.status}`);

@@ -1,4 +1,4 @@
-import { extractSessionToken, isTrustedCookieRequest, verifySessionToken } from '../server/auth.ts';
+import { isTrustedCookieRequest, resolveActiveSession } from '../server/auth.ts';
 import {
   createStockArticle,
   createStockMovement,
@@ -30,12 +30,12 @@ function getQueryParam(query: VercelLikeRequest['query'], key: string): string |
 
 export default async function handler(req: VercelLikeRequest, res: VercelLikeResponse) {
   try {
-    const token = extractSessionToken(req.headers);
-    const claims = verifySessionToken(token);
-    if (!claims) {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
+    const claims = session.claims;
 
     if (req.method === 'GET') {
       const resource = (getQueryParam(req.query, 'resource') || 'articles').toLowerCase();

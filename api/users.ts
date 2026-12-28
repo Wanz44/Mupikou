@@ -1,0 +1,102 @@
+import { isTrustedCookieRequest, resolveActiveSession } from '../server/auth.ts';
+import {
+  createCompanyMember,
+  listCompanyUsers,
+  updateCompanyMember,
+} from '../server/usersStore.ts';
+
+interface VercelLikeRequest {
+  method?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  query?: Record<string, string | string[] | undefined>;
+  body?: unknown;
+}
+
+interface VercelLikeResponse {
+  status: (code: number) => VercelLikeResponse;
+  json: (body: unknown) => void;
+}
+
+function getQueryParam(query: VercelLikeRequest['query'], key: string): string | undefined {
+  const val = query?.[key];
+  return Array.isArray(val) ? val[0] : val;
+}
+
+export default async function handler(req: VercelLikeRequest, res: VercelLikeResponse) {
+  try {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+
+    if (req.method === 'GET') {
+      const result = await listCompanyUsers(session.claims);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+      return;
+    }
+
+    if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
+      if (!isTrustedCookieRequest(req.headers)) {
+        res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+        return;
+      }
+
+      let body = req.body;
+      if (typeof body === 'string') {
+        try {
+          body = JSON.parse(body);
+        } catch {
+          res.status(400).json({ ok: false, error: 'Corps JSON invalide.' });
+          return;
+        }
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
+        return;
+      }
+
+      const payload = body as Record<string, unknown>;
+
+      if (req.method === 'PUT' || req.method === 'PATCH') {
+        const targetId = getQueryParam(req.query, 'id') ?? payload.id ?? payload.userId;
+        const result = await updateCompanyMember(session.claims, targetId, payload);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+
+      const action = String(payload.action || 'create').toLowerCase();
+      if (action === 'update' || action === 'reset_password' || action === 'toggle_active' || action === 'update_role') {
+        const targetId = getQueryParam(req.query, 'id') ?? payload.id ?? payload.userId;
+        const result = await updateCompanyMember(session.claims, targetId, payload);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+
+      const result = await createCompanyMember(session.claims, payload);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+      return;
+    }
+
+    res.status(405).json({ ok: false, error: 'Method not allowed' });
+  } catch (error) {
+    console.error('Vercel /api/users error:', error);
+    res.status(500).json({ ok: false, error: 'Erreur interne sur le service utilisateurs.' });
+  }
+}

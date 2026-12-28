@@ -5,14 +5,13 @@ import express from 'express';
 import {
   buildClearSessionCookieHeader,
   buildSessionCookieHeader,
-  extractSessionToken,
   getAuthSessionInfo,
   isHttpsRequest,
   isTrustedCookieRequest,
   loginCompanyAccount,
   registerCompanyAccount,
+  resolveActiveSession,
   updateAccountPassword,
-  verifySessionToken,
 } from './server/auth.ts';
 import {
   getHealthStatus,
@@ -31,6 +30,11 @@ import {
   listStockWarehouses,
   updateStockArticle,
 } from './server/stockStore.ts';
+import {
+  createCompanyMember,
+  listCompanyUsers,
+  updateCompanyMember,
+} from './server/usersStore.ts';
 
 async function createApp() {
   const app = express();
@@ -38,9 +42,8 @@ async function createApp() {
   app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', async (req, res) => {
-    const token = extractSessionToken(req.headers);
-    const claims = verifySessionToken(token);
-    if (!claims) {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
@@ -53,16 +56,17 @@ async function createApp() {
   });
 
   app.get('/api/auth', async (req, res) => {
-    const token = extractSessionToken(req.headers);
-    const claims = verifySessionToken(token);
-    if (!claims) {
+    const isHttps = isHttpsRequest(req);
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.setHeader('Set-Cookie', buildClearSessionCookieHeader(isHttps));
       res.status(401).json({ ok: false, authenticated: false, error: 'Authentication required.' });
       return;
     }
     try {
-      const info = await getAuthSessionInfo(req.headers);
+      const info = await getAuthSessionInfo(req.headers, session);
       if (info.token) {
-        res.setHeader('Set-Cookie', buildSessionCookieHeader(info.token, isHttpsRequest(req)));
+        res.setHeader('Set-Cookie', buildSessionCookieHeader(info.token, isHttps));
       }
       res.status(200).json(info);
     } catch (error) {
@@ -116,15 +120,15 @@ async function createApp() {
         return;
       }
 
-      const token = extractSessionToken(req.headers);
-      const claims = verifySessionToken(token);
-      if (!claims) {
+      const session = await resolveActiveSession(req.headers);
+      if (!session) {
+        res.setHeader('Set-Cookie', buildClearSessionCookieHeader(isHttps));
         res.status(401).json({ ok: false, error: 'Authentication required.' });
         return;
       }
 
       if (action === 'change_password') {
-        const result = await updateAccountPassword(claims, payload.password);
+        const result = await updateAccountPassword(session.claims, payload.password);
         res.status(result.status).json(result);
         return;
       }
@@ -136,17 +140,106 @@ async function createApp() {
     }
   });
 
+  app.get('/api/users', async (req, res) => {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    try {
+      const result = await listCompanyUsers(session.claims);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('GET /api/users failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service utilisateurs.' });
+    }
+  });
+
+  app.post('/api/users', async (req, res) => {
+    if (!isTrustedCookieRequest(req.headers)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      return;
+    }
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const payload = req.body as Record<string, unknown> | undefined;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
+      return;
+    }
+    try {
+      const action = String(payload.action || 'create').toLowerCase();
+      if (action === 'update' || action === 'reset_password' || action === 'toggle_active' || action === 'update_role') {
+        const targetId = typeof req.query.id === 'string' ? req.query.id : payload.id ?? payload.userId;
+        const result = await updateCompanyMember(session.claims, targetId, payload);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      const result = await createCompanyMember(session.claims, payload);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('POST /api/users failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service utilisateurs.' });
+    }
+  });
+
+  const handleUpdateUser: express.RequestHandler = async (req, res) => {
+    if (!isTrustedCookieRequest(req.headers)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      return;
+    }
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const payload = req.body as Record<string, unknown> | undefined;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
+      return;
+    }
+    const targetId = typeof req.query.id === 'string' ? req.query.id : payload.id ?? payload.userId;
+    try {
+      const result = await updateCompanyMember(session.claims, targetId, payload);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('PUT/PATCH /api/users failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service utilisateurs.' });
+    }
+  };
+
+  app.put('/api/users', handleUpdateUser);
+  app.patch('/api/users', handleUpdateUser);
+
   app.get('/api/sync', async (req, res) => {
-    const token = extractSessionToken(req.headers);
-    const claims = verifySessionToken(token);
-    if (!claims) {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
 
     try {
       const workspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId : undefined;
-      const result = await pullWorkspaceSnapshot(claims, workspaceId);
+      const result = await pullWorkspaceSnapshot(session.claims, workspaceId);
       res.status(result.status).json(result);
     } catch (error) {
       console.error('GET /api/sync failed:', error);
@@ -159,9 +252,8 @@ async function createApp() {
       res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
       return;
     }
-    const token = extractSessionToken(req.headers);
-    const claims = verifySessionToken(token);
-    if (!claims) {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
@@ -173,7 +265,7 @@ async function createApp() {
     }
 
     try {
-      const result = await pushWorkspaceSnapshot(claims, validated.data);
+      const result = await pushWorkspaceSnapshot(session.claims, validated.data);
       res.status(result.status).json(result);
     } catch (error) {
       console.error('POST /api/sync failed:', error);
@@ -182,12 +274,12 @@ async function createApp() {
   });
 
   app.get('/api/stock', async (req, res) => {
-    const token = extractSessionToken(req.headers);
-    const claims = verifySessionToken(token);
-    if (!claims) {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
+    const claims = session.claims;
 
     const resource = typeof req.query.resource === 'string' ? req.query.resource.toLowerCase() : 'articles';
     const params = {
@@ -228,12 +320,12 @@ async function createApp() {
       res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
       return;
     }
-    const token = extractSessionToken(req.headers);
-    const claims = verifySessionToken(token);
-    if (!claims) {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
+    const claims = session.claims;
 
     const payload = req.body as Record<string, unknown> | undefined;
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -274,12 +366,12 @@ async function createApp() {
       res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
       return;
     }
-    const token = extractSessionToken(req.headers);
-    const claims = verifySessionToken(token);
-    if (!claims) {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
+    const claims = session.claims;
 
     const payload = req.body as Record<string, unknown> | undefined;
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {

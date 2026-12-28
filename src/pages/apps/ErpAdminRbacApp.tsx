@@ -1,17 +1,503 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ShieldCheck,
   Users,
   KeyRound,
   ScrollText,
   Plus,
-  UserCheck,
   Trash2,
   Search,
+  RefreshCw,
+  AlertTriangle,
+  Lock,
+  Power,
+  X,
 } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
 import { Can } from '../../components/auth/Can';
-import { ERP_MODULES_META, ERP_PERMISSIONS, type ErpModule } from '../../utils/rbac';
+import {
+  ERP_MODULES_META,
+  ERP_PERMISSIONS,
+  INITIAL_ERP_ROLES,
+  type ErpModule,
+} from '../../utils/rbac';
+import {
+  createCompanyUser,
+  fetchCompanyUsers,
+  updateCompanyUser,
+  type CompanyUserItem,
+} from '../../utils/usersApi';
+
+function AdminUsersNeonPanel() {
+  const { authUser, getAuthToken, logoutCompany, showToast } = useAurora();
+  const canManage = authUser?.role === 'owner' || authUser?.rbacRoleId === 'role_admin';
+
+  const [users, setUsers] = useState<CompanyUserItem[]>([]);
+  const [dbConfigured, setDbConfigured] = useState<boolean | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [rbacRoleId, setRbacRoleId] = useState('role_sales');
+  const [password, setPassword] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<CompanyUserItem | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetSaving, setResetSaving] = useState(false);
+
+  const loadUsers = useCallback(async () => {
+    if (!canManage) {
+      setLoading(false);
+      setUsers([]);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    const res = await fetchCompanyUsers(getAuthToken(), logoutCompany);
+    if (!res.ok) {
+      setError(res.error.message);
+      setUsers([]);
+      setLoading(false);
+      return;
+    }
+    setUsers(res.data.items);
+    setDbConfigured(res.data.databaseConfigured);
+    setLoading(false);
+  }, [canManage, getAuthToken, logoutCompany]);
+
+  useEffect(() => {
+    void loadUsers();
+  }, [loadUsers]);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreateError(null);
+    if (password.length < 8) {
+      setCreateError('Le mot de passe temporaire doit contenir au moins 8 caractères.');
+      return;
+    }
+    setCreating(true);
+    const res = await createCompanyUser(
+      getAuthToken(),
+      {
+        name: name.trim(),
+        email: email.trim(),
+        rbacRoleId,
+        password,
+      },
+      logoutCompany
+    );
+    setCreating(false);
+    if (!res.ok) {
+      setCreateError(res.error.message);
+      return;
+    }
+    setName('');
+    setEmail('');
+    setPassword('');
+    showToast(`Utilisateur ${res.data.item.name} créé avec succès.`);
+    await loadUsers();
+  };
+
+  const handleRoleChange = async (user: CompanyUserItem, nextRoleId: string) => {
+    setBusyUserId(user.id);
+    setError(null);
+    const res = await updateCompanyUser(
+      getAuthToken(),
+      user.id,
+      { rbacRoleId: nextRoleId },
+      logoutCompany
+    );
+    setBusyUserId(null);
+    if (!res.ok) {
+      setError(res.error.message);
+      return;
+    }
+    setUsers((prev) => prev.map((u) => (u.id === user.id ? res.data.item : u)));
+    showToast(`Rôle de ${user.name} mis à jour.`);
+  };
+
+  const handleToggleActive = async (user: CompanyUserItem) => {
+    setBusyUserId(user.id);
+    setError(null);
+    const res = await updateCompanyUser(
+      getAuthToken(),
+      user.id,
+      { actif: !user.actif },
+      logoutCompany
+    );
+    setBusyUserId(null);
+    if (!res.ok) {
+      setError(res.error.message);
+      return;
+    }
+    setUsers((prev) => prev.map((u) => (u.id === user.id ? res.data.item : u)));
+    showToast(
+      res.data.item.actif
+        ? `Compte ${user.name} réactivé.`
+        : `Compte ${user.name} désactivé.`
+    );
+  };
+
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    setResetError(null);
+    if (resetPassword.length < 8) {
+      setResetError('Le nouveau mot de passe doit contenir au moins 8 caractères.');
+      return;
+    }
+    setResetSaving(true);
+    const res = await updateCompanyUser(
+      getAuthToken(),
+      resetTarget.id,
+      { password: resetPassword },
+      logoutCompany
+    );
+    setResetSaving(false);
+    if (!res.ok) {
+      setResetError(res.error.message);
+      return;
+    }
+    showToast(`Mot de passe réinitialisé pour ${resetTarget.name}.`);
+    setResetTarget(null);
+    setResetPassword('');
+  };
+
+  if (!canManage) {
+    return (
+      <div
+        role="alert"
+        className="p-6 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2"
+      >
+        <AlertTriangle className="w-4 h-4 shrink-0" />
+        <span>Accès refusé : la gestion des utilisateurs est réservée au propriétaire ou au rôle Administrateur.</span>
+      </div>
+    );
+  }
+
+  const activeCount = users.filter((u) => u.actif).length;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+            Comptes utilisateurs de l’entreprise
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {users.length} compte(s) · {activeCount} actif(s)
+            {dbConfigured === false
+              ? ' · Mode aperçu mémoire (DATABASE_URL non configuré)'
+              : dbConfigured === true
+                ? ' · Synchronisé avec Neon PostgreSQL (mupikou_users)'
+                : ''}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadUsers()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+        >
+          <RefreshCw className="w-3.5 h-3.5" /> Actualiser
+        </button>
+      </div>
+
+      <Can I="create" a="admin">
+        <form
+          onSubmit={handleCreate}
+          className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] space-y-3"
+        >
+          <div className="text-xs font-bold text-slate-900 dark:text-white">
+            Ajouter un membre à mon entreprise
+          </div>
+          {createError && (
+            <div
+              role="alert"
+              className="p-3 rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>{createError}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end text-xs">
+            <div className="md:col-span-3">
+              <label className="block font-semibold mb-1">Nom complet *</label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="ex. Jean Dupont"
+                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)]"
+              />
+            </div>
+            <div className="md:col-span-3">
+              <label className="block font-semibold mb-1">E-mail professionnel *</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="j.dupont@entreprise.cd"
+                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)]"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block font-semibold mb-1">Rôle RBAC *</label>
+              <select
+                value={rbacRoleId}
+                onChange={(e) => setRbacRoleId(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)]"
+              >
+                {INITIAL_ERP_ROLES.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="md:col-span-2">
+              <label className="block font-semibold mb-1">Mot de passe temporaire *</label>
+              <input
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Min. 8 caractères"
+                className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)]"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <button
+                type="submit"
+                disabled={creating}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white font-semibold disabled:opacity-60"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {creating ? 'Création...' : 'Créer membre'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </Can>
+
+      {error && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-800 text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadUsers()}
+            className="px-3 py-1 rounded-lg border border-rose-300 dark:border-rose-700 font-semibold"
+          >
+            Réessayer
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
+          <div className="w-6 h-6 rounded-full border-2 border-[var(--aurora-border)] border-t-[var(--aurora-primary)] animate-spin" />
+          <span>Chargement des utilisateurs...</span>
+        </div>
+      ) : users.length === 0 ? (
+        <div className="py-10 px-6 rounded-xl border border-dashed border-[var(--aurora-border)] text-center text-xs text-slate-500">
+          Aucun utilisateur trouvé pour votre entreprise.
+        </div>
+      ) : (
+        <div className="overflow-x-auto border border-[var(--aurora-border)] rounded-xl">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-semibold text-slate-500">
+                <th className="py-3 px-4">Utilisateur</th>
+                <th className="py-3 px-4">Type</th>
+                <th className="py-3 px-4">Rôle RBAC</th>
+                <th className="py-3 px-4">Statut</th>
+                <th className="py-3 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--aurora-border)] text-xs">
+              {users.map((u) => {
+                const isOwner = u.role === 'owner';
+                const isSelf = u.id === authUser?.id;
+                const roleMeta = INITIAL_ERP_ROLES.find((r) => r.id === u.rbacRoleId);
+                const busy = busyUserId === u.id;
+                return (
+                  <tr key={u.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-slate-900 dark:text-white">
+                        {u.name} {isSelf ? <span className="text-[11px] text-slate-500">(Vous)</span> : null}
+                      </div>
+                      <div className="text-[11px] text-slate-500">{u.email}</div>
+                    </td>
+                    <td className="py-3 px-4 font-medium">
+                      {isOwner ? (
+                        <span className="inline-flex items-center gap-1 text-[var(--aurora-primary)] font-semibold">
+                          <Lock className="w-3 h-3" /> Propriétaire
+                        </span>
+                      ) : (
+                        'Membre'
+                      )}
+                    </td>
+                    <td className="py-3 px-4">
+                      {isOwner ? (
+                        <span className="font-semibold">{roleMeta?.name || 'Administrateur'}</span>
+                      ) : (
+                        <Can
+                          I="update"
+                          a="admin"
+                          fallback={<span className="font-semibold">{roleMeta?.name || u.rbacRoleId}</span>}
+                        >
+                          <select
+                            aria-label={`Rôle pour ${u.name}`}
+                            disabled={busy}
+                            value={u.rbacRoleId}
+                            onChange={(e) => void handleRoleChange(u, e.target.value)}
+                            className="px-2.5 py-1 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-medium disabled:opacity-60"
+                          >
+                            {INITIAL_ERP_ROLES.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.name}
+                              </option>
+                            ))}
+                          </select>
+                        </Can>
+                      )}
+                    </td>
+                    <td className="py-3 px-4">
+                      <span
+                        className={`px-2 py-0.5 rounded-full font-semibold ${
+                          u.actif
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+                            : 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
+                        }`}
+                      >
+                        {u.actif ? 'Actif' : 'Désactivé'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      {isOwner ? (
+                        <span className="text-[11px] text-slate-400">Compte protégé</span>
+                      ) : (
+                        <Can I="update" a="admin">
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => {
+                                setResetTarget(u);
+                                setResetPassword('');
+                                setResetError(null);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--aurora-border)] font-medium hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60"
+                            >
+                              <KeyRound className="w-3 h-3" /> Réinitialiser MDP
+                            </button>
+                            {!isSelf && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleToggleActive(u)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border font-medium disabled:opacity-60 ${
+                                  u.actif
+                                    ? 'border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-900/20'
+                                    : 'border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-900/20'
+                                }`}
+                              >
+                                <Power className="w-3 h-3" />
+                                {u.actif ? 'Désactiver' : 'Activer'}
+                              </button>
+                            )}
+                          </div>
+                        </Can>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] shadow-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-[var(--aurora-border)] flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Réinitialiser le mot de passe
+              </h3>
+              <button
+                type="button"
+                onClick={() => setResetTarget(null)}
+                aria-label="Fermer"
+                className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleResetPasswordSubmit} className="p-5 space-y-4 text-xs">
+              <p className="text-slate-600 dark:text-slate-300">
+                Définissez un nouveau mot de passe temporaire pour{' '}
+                <strong className="text-slate-900 dark:text-white">{resetTarget.name}</strong> ({resetTarget.email}).
+              </p>
+              {resetError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-800 text-rose-700 dark:text-rose-300"
+                >
+                  {resetError}
+                </div>
+              )}
+              <div>
+                <label className="block font-semibold mb-1">Nouveau mot de passe (min. 8 caractères) *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={resetPassword}
+                  onChange={(e) => setResetPassword(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[var(--aurora-border)] bg-transparent"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-[var(--aurora-border)]">
+                <button
+                  type="button"
+                  onClick={() => setResetTarget(null)}
+                  className="px-4 py-1.5 rounded-lg border border-[var(--aurora-border)] font-semibold"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={resetSaving}
+                  className="px-4 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white font-semibold disabled:opacity-60"
+                >
+                  {resetSaving ? 'Enregistrement...' : 'Enregistrer'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
   const {
@@ -19,13 +505,9 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
     employees,
     activeEmployee,
     activeRole,
-    switchActiveEmployee,
     createRole,
     toggleRolePermission,
     deleteCustomRole,
-    createEmployee,
-    updateEmployeeRole,
-    toggleEmployeeStatus,
     auditLogs,
     navigate,
     showToast,
@@ -34,13 +516,6 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
   } = useAurora();
 
   const activeTab = subRoute || 'rbac';
-
-  // New employee state
-  const [empName, setEmpName] = useState('');
-  const [empEmail, setEmpEmail] = useState('');
-  const [empDept, setEmpDept] = useState('Ventes & CRM');
-  const [empLoc, setEmpLoc] = useState('Kinshasa');
-  const [empRoleId, setEmpRoleId] = useState(roles[3]?.id || 'role_sales');
 
   // New role state
   const [roleName, setRoleName] = useState('');
@@ -69,22 +544,6 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
       return mMod && mQ;
     });
   }, [auditLogs, logModule, logSearch]);
-
-  const handleCreateEmployee = (e: React.FormEvent) => {
-    e.preventDefault();
-    const created = createEmployee({
-      name: empName,
-      email: empEmail,
-      roleId: empRoleId,
-      department: empDept,
-      location: empLoc,
-    });
-    if (created) {
-      setEmpName('');
-      setEmpEmail('');
-      showToast(tr(`Employee ${created.name} added`, `Employé ${created.name} ajouté`, `Empleado añadido`, `Mitarbeiter hinzugefügt`));
-    }
-  };
 
   const handleCreateRole = (e: React.FormEvent) => {
     e.preventDefault();
@@ -188,165 +647,7 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
         </div>
 
         {activeTab === 'users' ? (
-          <div className="space-y-6">
-            <Can I="create" a="admin">
-              <form
-                onSubmit={handleCreateEmployee}
-                className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
-              >
-                <div>
-                  <label className="block text-xs font-semibold mb-1">{tr('Full Name', 'Nom complet', 'Nombre', 'Name')}</label>
-                  <input
-                    type="text"
-                    required
-                    value={empName}
-                    onChange={(e) => setEmpName(e.target.value)}
-                    placeholder="Jean Dupont"
-                    className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">{tr('Work Email', 'E-mail professionnel', 'Correo', 'E-Mail')}</label>
-                  <input
-                    type="email"
-                    required
-                    value={empEmail}
-                    onChange={(e) => setEmpEmail(e.target.value)}
-                    placeholder="j.dupont@mupikou.io"
-                    className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">{tr('Role', 'Rôle RBAC', 'Rol', 'Rolle')}</label>
-                  <select
-                    value={empRoleId}
-                    onChange={(e) => setEmpRoleId(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-                  >
-                    {roles.map((r) => (
-                      <option key={r.id} value={r.id}>{r.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">{tr('Department', 'Service', 'Departamento', 'Abteilung')}</label>
-                  <input
-                    type="text"
-                    value={empDept}
-                    onChange={(e) => setEmpDept(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold mb-1">{tr('Hub', 'Site', 'Sede', 'Standort')}</label>
-                  <input
-                    type="text"
-                    value={empLoc}
-                    onChange={(e) => setEmpLoc(e.target.value)}
-                    className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-                  />
-                </div>
-                <div>
-                  <button
-                    type="submit"
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> {tr('Add Employee', 'Ajouter employé', 'Añadir', 'Hinzufügen')}
-                  </button>
-                </div>
-              </form>
-            </Can>
-
-            <div className="overflow-x-auto border border-[var(--aurora-border)] rounded-xl">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-semibold text-slate-500">
-                    <th className="py-3 px-4">{tr('Employee', 'Employé', 'Empleado', 'Mitarbeiter')}</th>
-                    <th className="py-3 px-4">{tr('Department / Hub', 'Service / Site', 'Departamento', 'Abteilung')}</th>
-                    <th className="py-3 px-4">{tr('Assigned Role', 'Rôle attribué', 'Rol asignado', 'Zugewiesene Rolle')}</th>
-                    <th className="py-3 px-4">{tr('Status', 'Statut', 'Estado', 'Status')}</th>
-                    <th className="py-3 px-4 text-right">{tr('Actions', 'Actions', 'Acciones', 'Aktionen')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--aurora-border)] text-xs">
-                  {employees.map((emp) => {
-                    const roleObj = roles.find((r) => r.id === emp.roleId);
-                    const isCurrent = emp.id === activeEmployee.id;
-                    return (
-                      <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900 dark:text-white">{emp.name}</div>
-                          <div className="text-[11px] text-slate-500">{emp.email}</div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="font-medium">{emp.department}</div>
-                          <div className="text-[11px] text-slate-500">{emp.location}</div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <Can
-                            I="update"
-                            a="admin"
-                            fallback={<span className="font-semibold">{roleObj?.name || emp.roleId}</span>}
-                          >
-                            <select
-                              aria-label={`Role for ${emp.name}`}
-                              value={emp.roleId}
-                              onChange={(e) => {
-                                updateEmployeeRole(emp.id, e.target.value);
-                                showToast(tr('Employee role updated', 'Rôle employé mis à jour', 'Rol actualizado', 'Rolle aktualisiert'));
-                              }}
-                              className="px-2.5 py-1 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-medium"
-                            >
-                              {roles.map((r) => (
-                                <option key={r.id} value={r.id}>{r.name}</option>
-                              ))}
-                            </select>
-                          </Can>
-                        </td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`px-2 py-0.5 rounded-full font-semibold ${
-                              emp.status === 'Active' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-                            }`}
-                          >
-                            {emp.status}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => switchActiveEmployee(emp.id)}
-                              disabled={isCurrent}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold ${
-                                isCurrent
-                                  ? 'bg-[var(--aurora-primary-soft)] text-[var(--aurora-primary)]'
-                                  : 'border border-[var(--aurora-border)] hover:bg-slate-100 dark:hover:bg-slate-800'
-                              }`}
-                            >
-                              <UserCheck className="w-3 h-3" />
-                              {isCurrent ? tr('Active', 'Actif', 'Activo', 'Aktiv') : tr('Switch Profile', 'Tester ce profil', 'Probar perfil', 'Profil testen')}
-                            </button>
-                            {emp.id !== 'emp_01' && (
-                              <Can I="update" a="admin">
-                                <button
-                                  type="button"
-                                  onClick={() => toggleEmployeeStatus(emp.id)}
-                                  className="px-2.5 py-1 rounded-md border border-[var(--aurora-border)] text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
-                                >
-                                  {emp.status === 'Active' ? tr('Suspend', 'Suspendre', 'Suspender', 'Sperren') : tr('Activate', 'Activer', 'Activar', 'Aktivieren')}
-                                </button>
-                              </Can>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <AdminUsersNeonPanel />
         ) : activeTab === 'audit-logs' ? (
           <Can
             I="read_logs"

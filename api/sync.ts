@@ -1,4 +1,4 @@
-import { extractSessionToken, isTrustedCookieRequest, verifySessionToken } from '../server/auth.ts';
+import { isTrustedCookieRequest, resolveActiveSession } from '../server/auth.ts';
 import {
   pullWorkspaceSnapshot,
   pushWorkspaceSnapshot,
@@ -19,9 +19,8 @@ interface VercelLikeResponse {
 
 export default async function handler(req: VercelLikeRequest, res: VercelLikeResponse) {
   try {
-    const token = extractSessionToken(req.headers);
-    const claims = verifySessionToken(token);
-    if (!claims) {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
@@ -29,7 +28,7 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     if (req.method === 'GET') {
       const rawId = req.query?.workspaceId;
       const workspaceId = Array.isArray(rawId) ? rawId[0] : rawId;
-      const result = await pullWorkspaceSnapshot(claims, workspaceId);
+      const result = await pullWorkspaceSnapshot(session.claims, workspaceId);
       res.status(result.status).json(result);
       return;
     }
@@ -53,7 +52,7 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
         res.status(400).json({ ok: false, error: validated.error });
         return;
       }
-      const result = await pushWorkspaceSnapshot(claims, validated.data);
+      const result = await pushWorkspaceSnapshot(session.claims, validated.data);
       res.status(result.status).json(result);
       return;
     }

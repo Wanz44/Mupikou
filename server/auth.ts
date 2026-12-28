@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
+import { INITIAL_ERP_ROLES } from '../src/utils/rbac.ts';
 
 export interface AuthUserPublic {
   id: string;
@@ -9,12 +10,27 @@ export interface AuthUserPublic {
   companyName: string;
   workspaceId: string;
   role: 'owner' | 'member';
-  rbacRoleId?: string;
+  rbacRoleId: string;
+  actif?: boolean;
+  createdAt?: string;
 }
 
-interface StoredUserRecord extends AuthUserPublic {
+export interface StoredUserRecord extends AuthUserPublic {
   passwordHash: string;
+  actif: boolean;
   createdAt: string;
+}
+
+export const VALID_RBAC_ROLE_IDS = new Set(INITIAL_ERP_ROLES.map((r) => r.id));
+
+export function isValidRbacRoleId(raw: unknown): raw is string {
+  return typeof raw === 'string' && VALID_RBAC_ROLE_IDS.has(raw.trim());
+}
+
+export function canManageCompanyUsers(
+  claims: Pick<SessionTokenPayload, 'role' | 'rbacRoleId'>
+): boolean {
+  return claims.role === 'owner' || claims.rbacRoleId === 'role_admin';
 }
 
 export interface SessionTokenPayload {
@@ -44,7 +60,11 @@ function getAuthSecret(): string {
 }
 
 function getDatabaseUrl(): string {
-  return (process.env.DATABASE_URL || '').trim();
+  const raw = (process.env.DATABASE_URL || '').trim();
+  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
+    return raw.slice(1, -1).trim();
+  }
+  return raw;
 }
 
 export function isAuthDatabaseConfigured(): boolean {
@@ -52,7 +72,7 @@ export function isAuthDatabaseConfigured(): boolean {
   return dsn.startsWith('postgres://') || dsn.startsWith('postgresql://');
 }
 
-async function ensureAuthSchema(): Promise<NeonQueryFunction<false, false> | null> {
+export async function ensureAuthSchema(): Promise<NeonQueryFunction<false, false> | null> {
   const dsn = getDatabaseUrl();
   if (!isAuthDatabaseConfigured()) return null;
 
@@ -80,6 +100,8 @@ async function ensureAuthSchema(): Promise<NeonQueryFunction<false, false> | nul
         password_hash TEXT NOT NULL,
         company_id TEXT NOT NULL REFERENCES mupikou_companies(id),
         role TEXT NOT NULL DEFAULT 'owner',
+        rbac_role_id TEXT NOT NULL DEFAULT 'role_sales',
+        actif BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `;
@@ -287,14 +309,132 @@ export function sanitizeDisplayText(raw: unknown, fallback = ''): string {
   return raw.trim().slice(0, 100);
 }
 
-export async function getAuthSessionInfo(
+function normalizeUserRole(raw: unknown): 'owner' | 'member' {
+  return raw === 'member' ? 'member' : 'owner';
+}
+
+function normalizeRbacRoleId(raw: unknown, role: 'owner' | 'member'): string {
+  if (role === 'owner') return 'role_admin';
+  if (typeof raw === 'string' && VALID_RBAC_ROLE_IDS.has(raw.trim())) {
+    return raw.trim();
+  }
+  return 'role_sales';
+}
+
+export interface ActiveSessionResult {
+  claims: SessionTokenPayload;
+  user: AuthUserPublic;
+}
+
+/**
+ * Verifies the session token AND re-reads the user from the database (or in-memory store)
+ * so role changes or account deactivation take effect immediately on every API request.
+ */
+export async function resolveActiveSession(
   headersOrAuthHeader: Record<string, string | string[] | undefined> | string | string[] | undefined
-) {
+): Promise<ActiveSessionResult | null> {
   const token =
     typeof headersOrAuthHeader === 'object' && headersOrAuthHeader !== null && !Array.isArray(headersOrAuthHeader)
       ? extractSessionToken(headersOrAuthHeader)
       : extractBearerToken(headersOrAuthHeader);
-  const claims = verifySessionToken(token);
+  const tokenClaims = verifySessionToken(token);
+  if (!tokenClaims) return null;
+
+  if (isAuthDatabaseConfigured()) {
+    try {
+      const sql = await ensureAuthSchema();
+      if (!sql) return null;
+      const rows = (await sql`
+        SELECT u.id, u.email, u.name, u.company_id, u.role, u.rbac_role_id, u.actif, u.created_at, c.name AS company_name
+        FROM mupikou_users u
+        JOIN mupikou_companies c ON c.id = u.company_id
+        WHERE u.id = ${tokenClaims.sub}
+          AND u.company_id = ${tokenClaims.companyId}
+        LIMIT 1
+      `) as Array<{
+        id: string;
+        email: string;
+        name: string;
+        company_id: string;
+        role: string;
+        rbac_role_id: string | null;
+        actif: boolean | null;
+        created_at: string | Date | null;
+        company_name: string;
+      }>;
+      const row = rows[0];
+      if (!row || row.actif === false) {
+        return null;
+      }
+      const role = normalizeUserRole(row.role);
+      const rbacRoleId = normalizeRbacRoleId(row.rbac_role_id, role);
+      const publicUser: AuthUserPublic = {
+        id: row.id,
+        email: row.email,
+        name: row.name,
+        companyId: row.company_id,
+        companyName: row.company_name,
+        workspaceId: `ws_${row.company_id}`,
+        role,
+        rbacRoleId,
+        actif: true,
+        createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined,
+      };
+      const freshClaims: SessionTokenPayload = {
+        sub: publicUser.id,
+        email: publicUser.email,
+        name: publicUser.name,
+        companyId: publicUser.companyId,
+        companyName: publicUser.companyName,
+        workspaceId: publicUser.workspaceId,
+        role: publicUser.role,
+        rbacRoleId: publicUser.rbacRoleId,
+        exp: tokenClaims.exp,
+      };
+      return { claims: freshClaims, user: publicUser };
+    } catch (err) {
+      console.error('[auth] resolveActiveSession DB error:', err);
+      return null;
+    }
+  }
+
+  const stored = memoryUsersById.get(tokenClaims.sub);
+  if (!stored || stored.companyId !== tokenClaims.companyId || stored.actif === false) {
+    return null;
+  }
+  const role = normalizeUserRole(stored.role);
+  const rbacRoleId = normalizeRbacRoleId(stored.rbacRoleId, role);
+  const publicUser: AuthUserPublic = {
+    id: stored.id,
+    email: stored.email,
+    name: stored.name,
+    companyId: stored.companyId,
+    companyName: stored.companyName,
+    workspaceId: stored.workspaceId,
+    role,
+    rbacRoleId,
+    actif: true,
+    createdAt: stored.createdAt,
+  };
+  const freshClaims: SessionTokenPayload = {
+    sub: publicUser.id,
+    email: publicUser.email,
+    name: publicUser.name,
+    companyId: publicUser.companyId,
+    companyName: publicUser.companyName,
+    workspaceId: publicUser.workspaceId,
+    role: publicUser.role,
+    rbacRoleId: publicUser.rbacRoleId,
+    exp: tokenClaims.exp,
+  };
+  return { claims: freshClaims, user: publicUser };
+}
+
+export async function getAuthSessionInfo(
+  headersOrAuthHeader: Record<string, string | string[] | undefined> | string | string[] | undefined,
+  preResolved?: ActiveSessionResult | null
+) {
+  const session = preResolved !== undefined ? preResolved : await resolveActiveSession(headersOrAuthHeader);
   const dbConfigured = isAuthDatabaseConfigured();
 
   let hasRegisteredUsers = memoryUsersById.size > 0;
@@ -310,19 +450,7 @@ export async function getAuthSessionInfo(
     }
   }
 
-  const publicUser: AuthUserPublic | null = claims
-    ? {
-        id: claims.sub,
-        email: claims.email,
-        name: claims.name,
-        companyId: claims.companyId,
-        companyName: claims.companyName,
-        workspaceId: claims.workspaceId,
-        role: claims.role,
-        rbacRoleId: claims.rbacRoleId,
-      }
-    : null;
-
+  const publicUser: AuthUserPublic | null = session ? session.user : null;
   const refreshedToken = publicUser ? signSessionToken(publicUser) : null;
 
   return {
@@ -365,6 +493,7 @@ export async function registerCompanyAccount(input: {
   const companyId = `comp_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
   const workspaceId = `ws_${companyId}`;
   const passwordHash = hashPassword(password);
+  const createdAt = new Date().toISOString();
   const publicUser: AuthUserPublic = {
     id: userId,
     email,
@@ -373,6 +502,9 @@ export async function registerCompanyAccount(input: {
     companyName,
     workspaceId,
     role: 'owner',
+    rbacRoleId: 'role_admin',
+    actif: true,
+    createdAt,
   };
 
   if (isAuthDatabaseConfigured()) {
@@ -387,8 +519,8 @@ export async function registerCompanyAccount(input: {
         VALUES (${companyId}, ${companyName}, ${userId})
       `;
       await sql`
-        INSERT INTO mupikou_users (id, email, name, password_hash, company_id, role)
-        VALUES (${userId}, ${email}, ${name}, ${passwordHash}, ${companyId}, 'owner')
+        INSERT INTO mupikou_users (id, email, name, password_hash, company_id, role, rbac_role_id, actif)
+        VALUES (${userId}, ${email}, ${name}, ${passwordHash}, ${companyId}, 'owner', 'role_admin', TRUE)
       `;
       const token = signSessionToken(publicUser);
       return { ok: true, status: 201, token, user: publicUser };
@@ -401,7 +533,8 @@ export async function registerCompanyAccount(input: {
   const stored: StoredUserRecord = {
     ...publicUser,
     passwordHash,
-    createdAt: new Date().toISOString(),
+    actif: true,
+    createdAt,
   };
   memoryUsersByEmail.set(email, stored);
   memoryUsersById.set(userId, stored);
@@ -415,7 +548,7 @@ export async function loginCompanyAccount(input: {
   password: unknown;
 }): Promise<
   | { ok: true; status: 200; token: string; user: AuthUserPublic }
-  | { ok: false; status: 400 | 401; error: string }
+  | { ok: false; status: 400 | 401 | 403; error: string }
 > {
   const email = validateEmail(input.email);
   const password = validatePassword(input.password);
@@ -427,7 +560,7 @@ export async function loginCompanyAccount(input: {
     const sql = await ensureAuthSchema();
     if (sql) {
       const rows = (await sql`
-        SELECT u.id, u.email, u.name, u.password_hash, u.company_id, u.role, c.name AS company_name
+        SELECT u.id, u.email, u.name, u.password_hash, u.company_id, u.role, u.rbac_role_id, u.actif, u.created_at, c.name AS company_name
         FROM mupikou_users u
         JOIN mupikou_companies c ON c.id = u.company_id
         WHERE u.email = ${email}
@@ -439,6 +572,9 @@ export async function loginCompanyAccount(input: {
         password_hash: string;
         company_id: string;
         role: 'owner' | 'member';
+        rbac_role_id: string | null;
+        actif: boolean | null;
+        created_at: string | Date | null;
         company_name: string;
       }>;
 
@@ -446,7 +582,12 @@ export async function loginCompanyAccount(input: {
       if (!row || !verifyPassword(password, row.password_hash)) {
         return { ok: false, status: 401, error: 'Invalid email or password.' };
       }
+      if (row.actif === false) {
+        return { ok: false, status: 403, error: 'Ce compte est désactivé. Contactez un administrateur.' };
+      }
 
+      const role = normalizeUserRole(row.role);
+      const rbacRoleId = normalizeRbacRoleId(row.rbac_role_id, role);
       const publicUser: AuthUserPublic = {
         id: row.id,
         email: row.email,
@@ -454,7 +595,10 @@ export async function loginCompanyAccount(input: {
         companyId: row.company_id,
         companyName: row.company_name,
         workspaceId: `ws_${row.company_id}`,
-        role: row.role === 'member' ? 'member' : 'owner',
+        role,
+        rbacRoleId,
+        actif: true,
+        createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined,
       };
       return { ok: true, status: 200, token: signSessionToken(publicUser), user: publicUser };
     }
@@ -464,7 +608,12 @@ export async function loginCompanyAccount(input: {
   if (!stored || !verifyPassword(password, stored.passwordHash)) {
     return { ok: false, status: 401, error: 'Invalid email or password.' };
   }
+  if (stored.actif === false) {
+    return { ok: false, status: 403, error: 'Ce compte est désactivé. Contactez un administrateur.' };
+  }
 
+  const role = normalizeUserRole(stored.role);
+  const rbacRoleId = normalizeRbacRoleId(stored.rbacRoleId, role);
   const publicUser: AuthUserPublic = {
     id: stored.id,
     email: stored.email,
@@ -472,7 +621,10 @@ export async function loginCompanyAccount(input: {
     companyId: stored.companyId,
     companyName: stored.companyName,
     workspaceId: stored.workspaceId,
-    role: stored.role,
+    role,
+    rbacRoleId,
+    actif: true,
+    createdAt: stored.createdAt,
   };
   return { ok: true, status: 200, token: signSessionToken(publicUser), user: publicUser };
 }
@@ -509,6 +661,29 @@ export async function updateAccountPassword(
   }
   existing.passwordHash = newHash;
   return { ok: true, status: 200 };
+}
+
+export function listMemoryUsersByCompany(companyId: string): StoredUserRecord[] {
+  const results: StoredUserRecord[] = [];
+  for (const user of memoryUsersById.values()) {
+    if (user.companyId === companyId) {
+      results.push(user);
+    }
+  }
+  return results.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+export function getMemoryUserById(userId: string): StoredUserRecord | undefined {
+  return memoryUsersById.get(userId);
+}
+
+export function getMemoryUserByEmail(email: string): StoredUserRecord | undefined {
+  return memoryUsersByEmail.get(email);
+}
+
+export function saveMemoryUser(record: StoredUserRecord): void {
+  memoryUsersByEmail.set(record.email, record);
+  memoryUsersById.set(record.id, record);
 }
 
 export function clearMemoryAuthForTests(): void {

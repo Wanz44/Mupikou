@@ -1,5 +1,6 @@
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
 import type { SessionTokenPayload } from './auth.ts';
+import { INITIAL_ERP_ROLES } from '../src/utils/rbac.ts';
 
 export const WORKSPACE_SNAPSHOT_KEYS = [
   'products',
@@ -254,34 +255,82 @@ async function ensureNeonSchema(): Promise<NeonQueryFunction<false, false> | nul
   return sql;
 }
 
-function hasAdminMutationPrivilege(
+export const SNAPSHOT_KEY_REQUIRED_PERMISSIONS: Record<WorkspaceSnapshotKey, string[]> = {
+  products: ['products:create', 'products:update', 'products:delete', 'products:adjust_stock'],
+  stockMovements: ['products:adjust_stock'],
+  purchaseOrders: ['vendors:create', 'vendors:update', 'vendors:delete'],
+  orders: ['sales:create', 'sales:update', 'sales:delete'],
+  invoices: ['sales:create', 'sales:update', 'sales:delete'],
+  deals: ['clients:create', 'clients:update', 'clients:delete'],
+  manufacturingOrders: ['production:create', 'production:update', 'production:approve', 'production:delete'],
+  projects: ['production:create', 'production:update', 'production:delete'],
+  kanbanTasks: ['production:create', 'production:update', 'production:delete'],
+  accountingEntries: ['accounting:create', 'accounting:update'],
+  payroll: ['hr:create', 'hr:update', 'hr:delete'],
+  emails: ['support:create', 'support:update', 'support:delete'],
+  notifications: ['support:update', 'admin:update'],
+  cart: ['sales:create', 'sales:update', 'marketplace:sync'],
+  wishlist: ['sales:create', 'sales:update', 'marketplace:sync'],
+  calendarEvents: ['production:update', 'sales:update', 'clients:update', 'hr:update', 'admin:update'],
+  roles: ['admin:create', 'admin:update', 'admin:delete'],
+  employees: ['admin:create', 'admin:update', 'admin:delete'],
+  auditLogs: ['admin:create', 'admin:update', 'admin:delete'],
+};
+
+function getMemberEffectivePermissions(
   claims: SessionTokenPayload,
   existingSnapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>> | null | undefined
-): boolean {
-  if (claims.role === 'owner' || claims.rbacRoleId === 'role_admin') return true;
-  if (!existingSnapshot || !Array.isArray(existingSnapshot.roles)) return false;
-  const targetRoleId = claims.rbacRoleId || 'role_sales';
-  const roleRow = existingSnapshot.roles.find(
-    (r): r is { id?: unknown; permissionIds?: unknown } =>
-      Boolean(r && typeof r === 'object' && (r as { id?: unknown }).id === targetRoleId)
-  );
-  if (!roleRow || !Array.isArray(roleRow.permissionIds)) return false;
-  return (
-    roleRow.permissionIds.includes('admin:update') ||
-    roleRow.permissionIds.includes('admin:create')
-  );
+): Set<string> {
+  const roleId = claims.rbacRoleId || 'role_sales';
+  if (existingSnapshot && Array.isArray(existingSnapshot.roles)) {
+    const roleRow = existingSnapshot.roles.find(
+      (r): r is { id?: unknown; permissionIds?: unknown } =>
+        Boolean(r && typeof r === 'object' && (r as { id?: unknown }).id === roleId)
+    );
+    if (roleRow && Array.isArray(roleRow.permissionIds)) {
+      return new Set(roleRow.permissionIds.filter((p): p is string => typeof p === 'string'));
+    }
+  }
+  const preset = INITIAL_ERP_ROLES.find((r) => r.id === roleId);
+  return new Set(preset?.permissionIds || []);
 }
 
-function didRbacConfigChange(
+export function checkMemberSnapshotWritePermissions(
+  claims: SessionTokenPayload,
   existingSnapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>> | null | undefined,
   incomingSnapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>>
-): boolean {
-  if (!existingSnapshot) return false;
-  const prevRoles = JSON.stringify(existingSnapshot.roles || []);
-  const nextRoles = JSON.stringify(incomingSnapshot.roles ?? existingSnapshot.roles ?? []);
-  const prevEmps = JSON.stringify(existingSnapshot.employees || []);
-  const nextEmps = JSON.stringify(incomingSnapshot.employees ?? existingSnapshot.employees ?? []);
-  return prevRoles !== nextRoles || prevEmps !== nextEmps;
+): { ok: true } | { ok: false; status: 403; error: string } {
+  if (claims.role === 'owner' || claims.rbacRoleId === 'role_admin') {
+    return { ok: true };
+  }
+
+  if (!existingSnapshot) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'RBAC refusé : seul le propriétaire ou un administrateur peut initialiser les données de l’entreprise.',
+    };
+  }
+
+  const perms = getMemberEffectivePermissions(claims, existingSnapshot);
+  for (const key of WORKSPACE_SNAPSHOT_KEYS) {
+    if (!(key in incomingSnapshot) || incomingSnapshot[key] === undefined) continue;
+    const prevJson = JSON.stringify(existingSnapshot[key] ?? []);
+    const nextJson = JSON.stringify(incomingSnapshot[key]);
+    if (prevJson === nextJson) continue;
+
+    const requiredAny = SNAPSHOT_KEY_REQUIRED_PERMISSIONS[key];
+    const allowed = requiredAny.some((perm) => perms.has(perm));
+    if (!allowed) {
+      return {
+        ok: false,
+        status: 403,
+        error: `RBAC refusé : permission insuffisante pour modifier « ${key} ».`,
+      };
+    }
+  }
+
+  return { ok: true };
 }
 
 export async function getHealthStatus() {
@@ -425,15 +474,9 @@ export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: 
       if (existing.companyId !== claims.companyId) {
         return { ok: false as const, status: 403 as const, error: 'Access denied for this company workspace.' };
       }
-      if (
-        didRbacConfigChange(existing.snapshot, input.snapshot) &&
-        !hasAdminMutationPrivilege(claims, existing.snapshot)
-      ) {
-        return {
-          ok: false as const,
-          status: 403 as const,
-          error: 'RBAC denied: admin:update permission is required to modify roles or employees.',
-        };
+      const rbacCheck = checkMemberSnapshotWritePermissions(claims, existing.snapshot, input.snapshot);
+      if (!rbacCheck.ok) {
+        return rbacCheck;
       }
       if (existing.version !== expectedBase) {
         return {
@@ -465,6 +508,11 @@ export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: 
         version: nextVersion,
         appliedOperations: ops.length,
       };
+    }
+
+    const bootstrapCheck = checkMemberSnapshotWritePermissions(claims, null, input.snapshot);
+    if (!bootstrapCheck.ok) {
+      return bootstrapCheck;
     }
 
     memoryWorkspaces.set(workspaceId, {
@@ -510,14 +558,12 @@ export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: 
       LIMIT 1
     `) as Array<{ company_id: string; snapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>> }>;
     const pre = precheckRows[0];
-    if (pre && pre.company_id === claims.companyId) {
-      if (didRbacConfigChange(pre.snapshot, input.snapshot) && !hasAdminMutationPrivilege(claims, pre.snapshot)) {
-        return {
-          ok: false as const,
-          status: 403 as const,
-          error: 'RBAC denied: admin:update permission is required to modify roles or employees.',
-        };
-      }
+    if (pre && pre.company_id && pre.company_id !== claims.companyId) {
+      return { ok: false as const, status: 403 as const, error: 'Access denied for this company workspace.' };
+    }
+    const rbacCheck = checkMemberSnapshotWritePermissions(claims, pre ? pre.snapshot : null, input.snapshot);
+    if (!rbacCheck.ok) {
+      return rbacCheck;
     }
   }
 
