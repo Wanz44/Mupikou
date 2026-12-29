@@ -143,7 +143,7 @@ export function AnalyticsDashboard() {
               {[
                 { path: '/apps/ecommerce/customer/homepage', views: '48,210', time: '03m 45s', conv: '4.8%' },
                 { path: '/apps/ecommerce/customer/products', views: '34,905', time: '05m 12s', conv: '6.2%' },
-                { path: '/pages/pricing-column', views: '19,440', time: '02m 54s', conv: '7.9%' },
+                { path: '/stock/articles', views: '19,440', time: '02m 54s', conv: '7.9%' },
                 { path: '/apps/hiring/candidate/jobs', views: '12,830', time: '04m 05s', conv: '5.1%' },
               ].map((row) => (
                 <tr key={row.path} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">

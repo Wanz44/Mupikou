@@ -8,7 +8,7 @@ import { getFirstAuthorizedPath } from '../../utils/rbac';
 
 export function AccountSettingsPage() {
   const { settings, updateSettings, showToast, tr, authUser, isAuthenticated, navigate } = useAurora();
-  const [tab, setTab] = useState<'profile' | 'security' | 'billing'>('profile');
+  const [tab, setTab] = useState<'profile' | 'security'>('profile');
   const [name, setName] = useState(authUser?.name || 'Captain');
   const [email, setEmail] = useState(authUser?.email || 'captain@mupikou.io');
 
@@ -19,17 +19,16 @@ export function AccountSettingsPage() {
     }
   }, [authUser]);
 
-  const tabs: { id: 'profile' | 'security' | 'billing'; label: string }[] = [
+  const tabs: { id: 'profile' | 'security'; label: string }[] = [
     { id: 'profile', label: tr('Profile', 'Profil', 'Perfil', 'Profil') },
     { id: 'security', label: tr('Security', 'Sécurité', 'Seguridad', 'Sicherheit') },
-    { id: 'billing', label: tr('Billing', 'Facturation', 'Facturación', 'Abrechnung') },
   ];
 
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-6 bg-[var(--aurora-surface)]">
       <div>
         <h1 className="text-xl font-bold">{tr('Account Settings', 'Paramètres du compte', 'Configuración de cuenta', 'Kontoeinstellungen')}</h1>
-        <p className="text-xs text-slate-500">{tr('Manage profile identity, security authentication, and billing plan', 'Gérez votre identité, l’authentification sécurisée et votre abonnement', 'Gestiona tu perfil, seguridad y plan de facturación', 'Profil, Sicherheitseinstellungen und Tarif verwalten')}</p>
+        <p className="text-xs text-slate-500">{tr('Manage profile details, language, and account password', 'Gérez votre profil, la langue et le mot de passe de votre compte', 'Gestiona tu perfil, idioma y contraseña', 'Profil, Sprache und Kontopasswort verwalten')}</p>
       </div>
 
       <div className="flex gap-2 border-b border-[var(--aurora-border)] pb-3">
@@ -167,12 +166,6 @@ export function AccountSettingsPage() {
         </div>
       )}
 
-      {tab === 'billing' && (
-        <div className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-3">
-          <div className="text-sm font-bold">{tr('Enterprise Scale Plan — $99 / month', 'Forfait Enterprise Scale — 99 $ / mois', 'Plan Enterprise Scale — $99 / mes', 'Enterprise Scale Plan — $99 / Monat')}</div>
-          <div className="text-xs text-slate-500">{tr('Next renewal on Jan 01, 2027 · Visa ending in 4829', 'Prochain renouvellement le 01 janv. 2027 · Visa se terminant par 4829', 'Próxima renovación 01 ene. 2027 · Visa terminada en 4829', 'Nächste Verlängerung am 01. Jan. 2027 · Visa •••• 4829')}</div>
-        </div>
-      )}
     </div>
   );
 }
@@ -228,202 +221,144 @@ export function NotificationsPage() {
   );
 }
 
-export function PricingPage({ mode }: { mode: 'column' | 'table' }) {
-  const { showToast, tr } = useAurora();
-  const [annual, setAnnual] = useState(true);
-  const plans = [
-    {
-      name: tr('Starter', 'Démarrage', 'Inicial', 'Starter'),
-      audience: tr('For early-stage teams', 'Pour les petites équipes', 'Para equipos iniciales', 'Für junge Teams'),
-      monthly: 29,
-      annual: 24,
-      limits: [
-        tr('5 team seats', '5 utilisateurs inclus', '5 usuarios', '5 Benutzer'),
-        tr('10,000 monthly orders', '10 000 commandes / mois', '10.000 pedidos / mes', '10.000 Bestellungen / Monat'),
-        tr('Core analytics', 'Analytiques essentiels', 'Analítica básica', 'Basis-Analysen'),
-      ],
-    },
-    {
-      name: tr('Growth', 'Croissance', 'Crecimiento', 'Wachstum'),
-      audience: tr('For scaling commerce & CRM', 'Pour développer e-commerce & CRM', 'Para escalar comercio y CRM', 'Für wachsenden Handel & CRM'),
-      monthly: 79,
-      annual: 64,
-      featured: true,
-      limits: [
-        tr('25 team seats', '25 utilisateurs inclus', '25 usuarios', '25 Benutzer'),
-        tr('100,000 monthly orders', '100 000 commandes / mois', '100.000 pedidos / mes', '100.000 Bestellungen / Monat'),
-        tr('Multi-warehouse + Automations', 'Multi-entrepôts + Automatisations', 'Multialmacén + Automatización', 'Multi-Lager + Automatisierung'),
-      ],
-    },
-    {
-      name: tr('Enterprise', 'Entreprise', 'Empresa', 'Enterprise'),
-      audience: tr('For global operations', 'Pour les opérations internationales', 'Para operaciones globales', 'Für globale Betriebe'),
-      monthly: 199,
-      annual: 159,
-      limits: [
-        tr('Unlimited seats', 'Utilisateurs illimités', 'Usuarios ilimitados', 'Unbegrenzte Benutzer'),
-        tr('Unlimited orders', 'Commandes illimitées', 'Pedidos ilimitados', 'Unbegrenzte Bestellungen'),
-        tr('Dedicated SLA + SSO', 'SLA dédié + SSO', 'SLA dedicado + SSO', 'Dediziertes SLA + SSO'),
-      ],
-    },
+export function PricingPage({ mode: _mode }: { mode: 'column' | 'table' }) {
+  const { navigate, tr } = useAurora();
+  const includedFeatures = [
+    tr('Isolated company workspace (data separated per company)', 'Espace entreprise isolé (données séparées par entreprise)', 'Espacio empresarial aislado', 'Isolierter Unternehmensbereich'),
+    tr('Stock management (articles, entries, exits, inventory, Excel import)', 'Gestion de stock (articles, entrées, sorties, inventaire, import Excel)', 'Gestión de stock e importación Excel', 'Bestandsverwaltung und Excel-Import'),
+    tr('User management and customizable roles per module', 'Gestion des utilisateurs et rôles personnalisables par module', 'Usuarios y roles personalizables por módulo', 'Benutzerverwaltung und anpassbare Rollen'),
+    tr('Password security (forced change on creation/reset, lockout after 5 failed attempts)', 'Sécurité par mot de passe (changement obligatoire à la création/réinitialisation, blocage après 5 échecs)', 'Seguridad de contraseña y bloqueo tras 5 intentos fallidos', 'Passwortschutz und Sperre nach 5 Fehlversuchen'),
   ];
 
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-8 bg-[var(--aurora-surface)]">
-      <div className="text-center space-y-3">
-        <h1 className="text-2xl font-bold">{tr('Transparent Platform Pricing', 'Tarification transparente', 'Precios transparentes', 'Transparente Preise')}</h1>
-        <p className="text-xs text-slate-500">{tr('Switch between monthly and annual billing cycles', 'Basculez entre la facturation mensuelle et annuelle', 'Cambia entre facturación mensual y anual', 'Zwischen monatlicher und jährlicher Abrechnung wechseln')}</p>
-        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[var(--aurora-surface-subtle)] border border-[var(--aurora-border)]">
-          <button
-            type="button"
-            onClick={() => setAnnual(false)}
-            className={`px-3 py-1 rounded-md text-xs font-semibold ${!annual ? 'bg-[var(--aurora-surface)] shadow-xs text-[var(--aurora-primary)]' : 'text-slate-500'}`}
-          >
-            {tr('Monthly', 'Mensuel', 'Mensual', 'Monatlich')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setAnnual(true)}
-            className={`px-3 py-1 rounded-md text-xs font-semibold ${annual ? 'bg-[var(--aurora-surface)] shadow-xs text-[var(--aurora-primary)]' : 'text-slate-500'}`}
-          >
-            {tr('Annual (Save 20%)', 'Annuel (-20 %)', 'Anual (Ahorra 20 %)', 'Jährlich (20 % sparen)')}
-          </button>
-        </div>
+    <div className="p-6 max-w-3xl mx-auto space-y-6 bg-[var(--aurora-surface)]">
+      <div className="space-y-2">
+        <h1 className="text-2xl font-bold">{tr('Plans & Access', 'Offres et accès', 'Planes y acceso', 'Tarife & Zugang')}</h1>
+        <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+          {tr(
+            'There is currently no online subscription or billing system inside Mupikou. For terms or deployment requests, contact Wanzcorporation directly.',
+            'Il n’y a actuellement aucun abonnement ni paiement en ligne dans Mupikou. Pour toute demande d’accès ou de déploiement, contactez directement Wanzcorporation.',
+            'Actualmente no hay suscripción ni facturación en línea en Mupikou. Contacta directamente con Wanzcorporation.',
+            'Derzeit gibt es in Mupikou kein Online-Abo und keine Abrechnung. Kontaktieren Sie Wanzcorporation direkt.'
+          )}
+        </p>
       </div>
 
-      {mode === 'table' ? (
-        <div className="border border-[var(--aurora-border)] rounded-xl overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
-                <th className="py-3.5 px-4 font-bold">{tr('Feature', 'Fonctionnalité', 'Característica', 'Funktion')}</th>
-                {plans.map((p) => (
-                  <th key={p.name} className="py-3.5 px-4 font-bold">
-                    {p.name} (${annual ? p.annual : p.monthly}/{tr('mo', 'mois', 'mes', 'Mo')})
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--aurora-border)]">
-              {[
-                [tr('Team Seats', 'Utilisateurs', 'Usuarios', 'Benutzer'), tr('5 seats', '5 postes', '5 puestos', '5 Plätze'), tr('25 seats', '25 postes', '25 puestos', '25 Plätze'), tr('Unlimited', 'Illimité', 'Ilimitado', 'Unbegrenzt')],
-                [tr('Monthly Orders', 'Commandes / mois', 'Pedidos / mes', 'Bestellungen / Mo'), '10,000', '100,000', tr('Unlimited', 'Illimité', 'Ilimitado', 'Unbegrenzt')],
-                [tr('Custom Theme Presets', 'Thèmes prédéfinis', 'Temas personalizados', 'Theme-Vorlagen'), tr('4 presets', '4 thèmes', '4 temas', '4 Vorlagen'), tr('All 8 presets', 'Tous les 8 thèmes', 'Los 8 temas', 'Alle 8 Vorlagen'), tr('Custom CSS tokens', 'Jetons CSS sur mesure', 'Tokens CSS propios', 'Eigene CSS-Tokens')],
-                [tr('API Rate Limit', 'Quota API', 'Límite API', 'API-Limit'), '60 req/min', '600 req/min', '5,000 req/min'],
-              ].map((row) => (
-                <tr key={row[0]}>
-                  <td className="py-3 px-4 font-semibold">{row[0]}</td>
-                  <td className="py-3 px-4">{row[1]}</td>
-                  <td className="py-3 px-4">{row[2]}</td>
-                  <td className="py-3 px-4">{row[3]}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {plans.map((p) => (
-            <div
-              key={p.name}
-              className={`p-6 rounded-2xl border space-y-5 flex flex-col justify-between ${
-                p.featured ? 'border-[var(--aurora-primary)] bg-[var(--aurora-primary-soft)]/25' : 'border-[var(--aurora-border)]'
-              }`}
-            >
-              <div className="space-y-3">
-                <div className="text-sm font-bold">{p.name}</div>
-                <div className="text-xs text-slate-500">{p.audience}</div>
-                <div className="text-3xl font-bold tabular-nums">
-                  ${annual ? p.annual : p.monthly}
-                  <span className="text-xs font-normal text-slate-500"> / {tr('month', 'mois', 'mes', 'Monat')}</span>
-                </div>
-                <ul className="space-y-2 pt-2 text-xs">
-                  {p.limits.map((lim) => (
-                    <li key={lim} className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-emerald-600 shrink-0" /> {lim}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  showToast(
-                    tr(
-                      `Simulation only: plan ${p.name} selection is not connected to billing.`,
-                      `Action simulée : le choix de l’offre ${p.name} n’est pas encore enregistré (facturation non connectée).`,
-                      `Simulación: la selección del plan ${p.name} no está conectada a facturación.`,
-                      `Simulation: Die Auswahl von ${p.name} ist noch nicht mit der Abrechnung verbunden.`
-                    ),
-                    'warning'
-                  )
-                }
-                className={`w-full py-2.5 rounded-xl text-xs font-semibold ${
-                  p.featured ? 'bg-[var(--aurora-primary)] text-white' : 'border border-[var(--aurora-border)]'
-                }`}
-              >
-                {tr('Choose', 'Choisir', 'Elegir', 'Wählen')} {p.name}
-              </button>
-            </div>
+      <div className="p-6 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] space-y-4">
+        <div className="text-sm font-bold">{tr('Available features in each workspace', 'Fonctionnalités disponibles dans chaque espace', 'Funciones disponibles en cada espacio', 'Verfügbare Funktionen pro Arbeitsbereich')}</div>
+        <ul className="space-y-2.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
+          {includedFeatures.map((feat) => (
+            <li key={feat} className="flex items-start gap-2.5">
+              <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <span>{feat}</span>
+            </li>
           ))}
-        </div>
-      )}
+        </ul>
+      </div>
+
+      <div className="flex flex-wrap gap-3">
+        <button
+          type="button"
+          onClick={() => navigate('/authentication/default/jwt/sign-up')}
+          className="px-5 py-2.5 rounded-xl bg-[var(--aurora-primary)] text-white text-xs font-semibold min-h-[40px]"
+        >
+          {tr('Create a company workspace', 'Créer une nouvelle entreprise', 'Crear nueva empresa', 'Neues Unternehmen erstellen')}
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/pages/landing/contact')}
+          className="px-5 py-2.5 rounded-xl border border-[var(--aurora-border)] text-xs font-semibold min-h-[40px]"
+        >
+          {tr('Contact Wanzcorporation', 'Contacter Wanzcorporation', 'Contactar a Wanzcorporation', 'Wanzcorporation kontaktieren')}
+        </button>
+      </div>
     </div>
   );
 }
 
 export function FaqPage() {
   const { tr } = useAurora();
-  const [cat, setCat] = useState<'AWS' | 'Billing' | 'Security' | 'API'>('AWS');
-  const faqs: Record<string, { q: string; a: string }[]> = {
-    AWS: [
+  const [cat, setCat] = useState<'Access' | 'Roles' | 'Stock'>('Access');
+  const faqs: Record<'Access' | 'Roles' | 'Stock', { q: string; a: string }[]> = {
+    Access: [
       {
-        q: tr('How are multi-region warehouses synced?', 'Comment les entrepôts multi-régions sont-ils synchronisés ?', '¿Cómo se sincronizan los almacenes?', 'Wie werden Lager synchronisiert?'),
-        a: tr('Inventory changes stream to regional read replicas within 250ms.', 'Les mouvements de stock sont répliqués sur les nœuds régionaux en moins de 250 ms.', 'Los cambios de stock se replican en menos de 250 ms.', 'Bestandsänderungen werden in unter 250 ms repliziert.'),
+        q: tr('How do I sign in to my company workspace?', 'Comment me connecter à mon espace entreprise ?', '¿Cómo inicio sesión en mi empresa?', 'Wie melde ich mich bei meinem Unternehmen an?'),
+        a: tr(
+          'Use the email address and password provided by your administrator. Your company is identified automatically from your account.',
+          'Utilisez l’adresse e-mail et le mot de passe fournis par votre administrateur. Votre entreprise est identifiée automatiquement à partir de votre compte.',
+          'Usa el correo y la contraseña proporcionados por tu administrador.',
+          'Verwenden Sie die E-Mail-Adresse und das Passwort Ihres Administrators.'
+        ),
       },
       {
-        q: tr('Does Mupikou support S3 asset backups?', 'Mupikou prend-il en charge les sauvegardes S3 ?', '¿Admite Mupikou copias S3?', 'Unterstützt Mupikou S3-Backups?'),
-        a: tr('Yes, automated daily snapshots archive invoices and uploaded media to encrypted buckets.', 'Oui, des sauvegardes quotidiennes chiffrent et archivent factures et médias.', 'Sí, las instantáneas diarias archivan facturas y archivos cifrados.', 'Ja, tägliche Snapshots sichern Rechnungen und Medien verschlüsselt.'),
+        q: tr('What if I forgot my password?', 'Que faire si j’ai oublié mon mot de passe ?', '¿Qué hago si olvidé mi contraseña?', 'Was tun bei vergessenem Passwort?'),
+        a: tr(
+          'Contact your company administrator. They can issue a temporary password; you will then be asked to choose a new password at your next sign-in.',
+          'Contactez l’administrateur de votre entreprise. Il peut vous attribuer un mot de passe temporaire ; un nouveau mot de passe vous sera demandé à la connexion suivante.',
+          'Contacta al administrador de tu empresa para recibir una contraseña temporal.',
+          'Kontaktieren Sie Ihren Administrator für ein temporäres Passwort.'
+        ),
+      },
+      {
+        q: tr('Why is my account temporarily locked?', 'Pourquoi mon compte est-il bloqué temporairement ?', '¿Por qué se bloqueó mi cuenta?', 'Warum ist mein Konto gesperrt?'),
+        a: tr(
+          'After 5 consecutive failed sign-in attempts, access is blocked for 15 minutes to protect the account.',
+          'Après 5 tentatives de connexion infructueuses, l’accès est bloqué pendant 15 minutes afin de protéger le compte.',
+          'Tras 5 intentos fallidos, el acceso se bloquea durante 15 minutos.',
+          'Nach 5 fehlgeschlagenen Versuchen wird der Zugang 15 Minuten lang gesperrt.'
+        ),
       },
     ],
-    Billing: [
+    Roles: [
       {
-        q: tr('Can I switch between monthly and annual billing?', 'Puis-je passer d’une facturation mensuelle à annuelle ?', '¿Puedo cambiar entre mensual y anual?', 'Kann ich zwischen monatlich und jährlich wechseln?'),
-        a: tr('Yes, unused monthly credits prorate automatically toward annual plans.', 'Oui, les crédits mensuels restants sont déduits au prorata lors du passage annuel.', 'Sí, los créditos no utilizados se prorratean automáticamente.', 'Ja, ungenutztes Guthaben wird automatisch verrechnet.'),
+        q: tr('Can administrators customize user roles?', 'Les administrateurs peuvent-ils personnaliser les rôles ?', '¿Se pueden personalizar los roles?', 'Können Rollen angepasst werden?'),
+        a: tr(
+          'Yes. The owner and administrators can create, edit, and assign roles with module-level permissions enforced on both the interface and the server.',
+          'Oui. Le propriétaire et les administrateurs peuvent créer, modifier et attribuer des rôles avec des permissions par module, vérifiées côté interface et côté serveur.',
+          'Sí, el propietario y administradores pueden gestionar roles y permisos por módulo.',
+          'Ja, Eigentümer und Administratoren können Rollen und Modulberechtigungen verwalten.'
+        ),
+      },
+      {
+        q: tr('Are different companies isolated from each other?', 'Les données de plusieurs entreprises sont-elles séparées ?', '¿Están aisladas las empresas?', 'Sind Unternehmen voneinander getrennt?'),
+        a: tr(
+          'Yes. Each company has its own isolated data, users, and roles on the server and in the browser.',
+          'Oui. Chaque entreprise dispose de ses propres données, utilisateurs et rôles, isolés côté serveur et dans le navigateur.',
+          'Sí, cada empresa tiene sus propios datos, usuarios y roles aislados.',
+          'Ja, jedes Unternehmen verfügt über eigene isolierte Daten, Benutzer und Rollen.'
+        ),
       },
     ],
-    Security: [
+    Stock: [
       {
-        q: tr('Is SAML / 2FA enforced for admins?', 'La 2FA / SAML est-elle obligatoire pour les administrateurs ?', '¿Es obligatoria la 2FA para administradores?', 'Ist SAML / 2FA für Admins vorgeschrieben?'),
-        a: tr('Admins can require WebAuthn hardware keys or TOTP 2FA across the workspace.', 'Les administrateurs peuvent imposer clés WebAuthn ou TOTP 2FA à tout l’espace.', 'Los administradores pueden exigir claves WebAuthn o TOTP 2FA.', 'Admins können WebAuthn oder TOTP 2FA für alle erzwingen.'),
-      },
-    ],
-    API: [
-      {
-        q: tr('Are webhooks signed?', 'Les webhooks sont-ils signés ?', '¿Están firmados los webhooks?', 'Sind Webhooks signiert?'),
-        a: tr('Every outbound webhook payload includes an HMAC-SHA256 verification header.', 'Chaque webhook sortant inclut un en-tête de vérification HMAC-SHA256.', 'Cada webhook saliente incluye firma HMAC-SHA256.', 'Jeder ausgehende Webhook enthält eine HMAC-SHA256-Signatur.'),
+        q: tr('Can I import existing stock from Excel?', 'Puis-je importer mon stock depuis Excel ?', '¿Puedo importar stock desde Excel?', 'Kann ich Bestände aus Excel importieren?'),
+        a: tr(
+          'Yes. The Excel Import page reads your workbook, cleans values, shows a preview with any errors to fix, and imports valid entries before exits without duplicating previous movements.',
+          'Oui. La page Import Excel lit votre fichier, nettoie les valeurs, affiche un aperçu avec les erreurs éventuelles, et importe les entrées avant les sorties sans dupliquer les mouvements déjà importés.',
+          'Sí, la página Importar Excel muestra una vista previa y evita duplicados.',
+          'Ja, der Excel-Import zeigt eine Vorschau und verhindert Duplikate.'
+        ),
       },
     ],
   };
 
-  const catLabels: Record<'AWS' | 'Billing' | 'Security' | 'API', string> = {
-    AWS: 'Cloud / AWS',
-    Billing: tr('Billing', 'Facturation', 'Facturación', 'Abrechnung'),
-    Security: tr('Security', 'Sécurité', 'Seguridad', 'Sicherheit'),
-    API: 'API',
+  const catLabels: Record<'Access' | 'Roles' | 'Stock', string> = {
+    Access: tr('Access & Security', 'Accès & Sécurité', 'Acceso y seguridad', 'Zugang & Sicherheit'),
+    Roles: tr('Users & Roles', 'Utilisateurs & Rôles', 'Usuarios y roles', 'Benutzer & Rollen'),
+    Stock: tr('Stock & Import', 'Stock & Import', 'Stock e importación', 'Lager & Import'),
   };
 
   return (
     <div className="p-6 max-w-4xl mx-auto space-y-6 bg-[var(--aurora-surface)]">
       <h1 className="text-xl font-bold">{tr('Frequently Asked Questions', 'Foire aux questions (FAQ)', 'Preguntas frecuentes', 'Häufig gestellte Fragen')}</h1>
-      <div className="flex gap-2">
-        {(['AWS', 'Billing', 'Security', 'API'] as const).map((c) => (
+      <div className="flex flex-wrap gap-2">
+        {(['Access', 'Roles', 'Stock'] as const).map((c) => (
           <button
             key={c}
             type="button"
             onClick={() => setCat(c)}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
-              cat === c ? 'bg-[var(--aurora-primary)] text-white' : 'bg-[var(--aurora-surface-subtle)] text-slate-600'
+              cat === c ? 'bg-[var(--aurora-primary)] text-white' : 'bg-[var(--aurora-surface-subtle)] text-slate-600 dark:text-slate-300'
             }`}
           >
             {catLabels[c]}
@@ -1265,37 +1200,12 @@ export function LandingAndDocsPages({ pageType, subRoute }: { pageType: 'landing
           <div className="space-y-3 max-w-2xl">
             <h1 className="text-3xl font-bold">{tr('Mupikou — Built by Wanzcorporation', 'Mupikou — Conçu par Wanzcorporation', 'Mupikou — Creado por Wanzcorporation', 'Mupikou — Entwickelt von Wanzcorporation')}</h1>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              {tr('Mupikou is an enterprise management platform created by the Congolese technology company', 'Mupikou est une plateforme de gestion d’entreprise créée par l’entreprise technologique congolaise', 'Mupikou es una plataforma empresarial creada por la empresa congoleña', 'Mupikou ist eine Unternehmensplattform des kongolesischen Technologieunternehmens')}{' '}
+              {tr('Mupikou is a company management application created by', 'Mupikou est une application de gestion d’entreprise créée par', 'Mupikou es una aplicación de gestión empresarial creada por', 'Mupikou ist eine Unternehmensanwendung von')}{' '}
               <a href="https://wanzcorporation.vercel.app/" target="_blank" rel="noopener noreferrer" className="font-semibold text-[var(--aurora-primary)] hover:underline">
                 Wanzcorporation
               </a>
-              {tr(', uniting storefront analytics, regional inventory routing, CRM pipelines, and automated payroll across 42 countries.', ', réunissant analytiques e-commerce, routage de stocks, pipelines CRM et paie automatisée dans 42 pays.', ', uniendo analítica, inventario, CRM y nómina en 42 países.', ', die E-Commerce, Lagerrouting, CRM und Lohnabrechnung in 42 Ländern vereint.')}
+              {tr(', uniting stock tracking, Excel import, user administration, and customizable role-based permissions inside isolated workspaces.', ', réunissant la gestion de stock, l’import Excel, la gestion des utilisateurs et des rôles personnalisables dans des espaces isolés par entreprise.', ', uniendo gestión de stock, importación Excel, usuarios y roles personalizables.', ', die Lagerverwaltung, Excel-Import, Benutzer und Rollen in isolierten Bereichen vereint.')}
             </p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-            {[
-              { metric: '42+', label: tr('Countries Served', 'Pays couverts', 'Países atendidos', 'Länder abgedeckt') },
-              { metric: '$1.8B', label: tr('Annual GMV Processed', 'Volume d’affaires annuel', 'GMV anual procesado', 'Jährliches Volumen') },
-              { metric: '99.98%', label: tr('Platform Uptime SLA', 'Disponibilité plateforme', 'Disponibilidad SLA', 'Verfügbarkeit SLA') },
-            ].map((stat) => (
-              <div key={stat.label} className="p-6 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
-                <div className="text-2xl font-bold tabular-nums text-[var(--aurora-primary)]">{stat.metric}</div>
-                <div className="text-xs text-slate-500 mt-1">{stat.label}</div>
-              </div>
-            ))}
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {[
-              { name: 'Captain', role: tr('Chief Product Officer', 'Directeur Produit', 'Director de Producto', 'Produktvorstand'), hub: 'San Francisco' },
-              { name: 'Elena Brooks', role: tr('VP of Design Systems', 'VP Design Systems', 'VP Sistemas de Diseño', 'VP Design-Systeme'), hub: 'London' },
-              { name: 'Marcus Shaw', role: tr('Head of Logistics Engineering', 'Directeur Ingénierie Logistique', 'Director de Logística', 'Leiter Logistik-Engineering'), hub: 'Rotterdam' },
-            ].map((leader) => (
-              <div key={leader.name} className="p-5 rounded-xl border border-[var(--aurora-border)] space-y-1">
-                <div className="text-sm font-bold">{leader.name}</div>
-                <div className="text-xs font-semibold text-[var(--aurora-primary)]">{leader.role}</div>
-                <div className="text-xs text-slate-500">{leader.hub}</div>
-              </div>
-            ))}
           </div>
         </div>
       );
@@ -1309,7 +1219,7 @@ export function LandingAndDocsPages({ pageType, subRoute }: { pageType: 'landing
             <div className="md:col-span-5 space-y-4">
               <h1 className="text-2xl font-bold">{tr('Get in touch with Mupikou · Wanzcorporation', 'Contacter Mupikou · Wanzcorporation', 'Contacta con Mupikou · Wanzcorporation', 'Kontakt zu Mupikou · Wanzcorporation')}</h1>
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                {tr('Speak with our enterprise solutions architects for custom warehouse integrations, SSO onboarding, or dedicated SLAs.', 'Échangez avec nos architectes solutions pour intégrer vos entrepôts, le SSO ou un accompagnement dédié.', 'Habla con nuestros arquitectos para integraciones y soporte.', 'Sprechen Sie mit unseren Lösungsarchitekten für Integrationen.')}
+                {tr('Contact Wanzcorporation for questions about deploying or configuring Mupikou for your company.', 'Contactez Wanzcorporation pour toute question sur le déploiement ou la configuration de Mupikou pour votre entreprise.', 'Contacta a Wanzcorporation para preguntas sobre Mupikou.', 'Kontaktieren Sie Wanzcorporation bei Fragen zu Mupikou.')}
               </p>
               <div className="space-y-3 pt-2 text-xs">
                 <div className="p-4 rounded-xl border border-[var(--aurora-border)]">
@@ -1317,10 +1227,6 @@ export function LandingAndDocsPages({ pageType, subRoute }: { pageType: 'landing
                   <a href="https://wanzcorporation.vercel.app/" target="_blank" rel="noopener noreferrer" className="text-[var(--aurora-primary)] hover:underline mt-0.5 inline-block">
                     wanzcorporation.vercel.app
                   </a>
-                </div>
-                <div className="p-4 rounded-xl border border-[var(--aurora-border)]">
-                  <div className="font-bold">{tr('Rotterdam Logistics Hub', 'Centre logistique de Rotterdam', 'Centro logístico Róterdam', 'Logistikzentrum Rotterdam')}</div>
-                  <div className="text-slate-500 mt-0.5">Wilhelminakade 179, 3072 AP Rotterdam</div>
                 </div>
               </div>
             </div>
@@ -1379,13 +1285,13 @@ export function LandingAndDocsPages({ pageType, subRoute }: { pageType: 'landing
           {subNav}
           <div className="p-10 rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-center space-y-4">
             <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto" />
-            <h1 className="text-2xl font-bold">{tr('Scheduled Platform Maintenance Window', 'Fenêtre de maintenance planifiée', 'Mantenimiento programado', 'Geplantes Wartungsfenster')}</h1>
+            <h1 className="text-2xl font-bold">{tr('Scheduled Maintenance', 'Maintenance planifiée', 'Mantenimiento programado', 'Geplante Wartung')}</h1>
             <p className="text-xs text-slate-600 dark:text-slate-300 max-w-lg mx-auto leading-relaxed">
-              {tr('Regional warehouse telemetry indexing is undergoing routine optimization. Storefront checkout and core dashboards remain online with zero downtime.', 'L’indexation de télémétrie des entrepôts est en cours d’optimisation. La boutique et les tableaux de bord restent en ligne sans interruption.', 'La indexación de almacenes está en optimización. La tienda sigue en línea.', 'Die Lager-Telemetrie wird optimiert. Shop und Dashboards bleiben online.')}
+              {tr('The application is temporarily undergoing maintenance. Please try again in a few moments.', 'L’application est temporairement en maintenance. Veuillez réessayer dans quelques instants.', 'La aplicación está en mantenimiento temporalmente.', 'Die Anwendung wird vorübergehend gewartet.')}
             </p>
             <div className="flex justify-center gap-3 pt-2">
-              <button type="button" onClick={() => navigate('/dashboard/ecommerce')} className="px-5 py-2 rounded-xl bg-[var(--aurora-primary)] text-white text-xs font-semibold">
-                {tr('Return to Live Dashboard', 'Retour au tableau de bord', 'Volver al panel en vivo', 'Zurück zum Live-Dashboard')}
+              <button type="button" onClick={() => navigate('/')} className="px-5 py-2 rounded-xl bg-[var(--aurora-primary)] text-white text-xs font-semibold">
+                {tr('Return to workspace', 'Retour à l’espace', 'Volver al espacio', 'Zurück zum Arbeitsbereich')}
               </button>
             </div>
           </div>

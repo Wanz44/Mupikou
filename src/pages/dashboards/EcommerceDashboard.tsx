@@ -30,10 +30,10 @@ import {
 
 const PROMO_SLIDES = [
   {
-    title: 'Grow your store confidently.',
-    body: 'Access advanced tools and proven strategies to grow your business faster and smarter.',
-    cta: 'Upgrade Now',
-    target: '/pages/pricing-column',
+    title: 'Manage your stock clearly.',
+    body: 'Track entries, exits, inventory levels, and Excel imports inside your isolated company workspace.',
+    cta: 'Open Stock',
+    target: '/stock/articles',
     icon: Rocket,
   },
   {
