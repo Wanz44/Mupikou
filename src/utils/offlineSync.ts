@@ -1,5 +1,5 @@
-export const SYNC_QUEUE_KEY = 'mupikou_pending_sync_queue';
-export const SYNC_META_KEY = 'mupikou_sync_meta';
+export const SYNC_QUEUE_KEY = 'pending_sync_queue';
+export const SYNC_META_KEY = 'sync_meta';
 
 export type SyncEntity =
   | 'products'

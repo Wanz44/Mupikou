@@ -1,17 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import {
-  INITIAL_PRODUCTS,
-  INITIAL_ORDERS,
-  INITIAL_DEALS,
-  INITIAL_KANBAN_TASKS,
-  INITIAL_PAYROLL,
-  INITIAL_EMAILS,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_STOCK_MOVEMENTS,
-  INITIAL_PURCHASE_ORDERS,
-  type KanbanTask,
-  type OrderRecord,
-} from '../data/seedData';
+import type { KanbanTask, OrderRecord } from '../data/seedData';
 import {
   applyStockMovement,
   deriveStockStatus,
@@ -31,15 +19,11 @@ import {
 } from '../utils/platformLogic';
 import {
   DEFAULT_SYNC_META,
-  SYNC_META_KEY,
-  SYNC_QUEUE_KEY,
   deriveSyncStatusKind,
   enqueueSyncOperation,
   mergeConflictingSnapshots,
   reconcileWorkspaceState,
   removeAckedOperations,
-  safeReadJson,
-  safeWriteJson,
   type PendingSyncOp,
   type SyncEntity,
   type SyncMeta,
@@ -47,11 +31,19 @@ import {
   type WorkspaceSnapshot,
 } from '../utils/offlineSync';
 import {
-  INITIAL_ACCOUNTING_ENTRIES,
-  INITIAL_AUDIT_LOGS,
-  INITIAL_ERP_EMPLOYEES,
+  THEME_SETTINGS_KEY,
+  buildEmptyBusinessState,
+  clearTenantStorage,
+  hasBusinessSnapshotData,
+  isSyncAllowedForScope,
+  loadTenantBusinessState,
+  makeTenantScopeKey,
+  saveTenantBusinessState,
+  type TenantBusinessState,
+  type TenantScope,
+} from '../utils/tenantStorage';
+import {
   INITIAL_ERP_ROLES,
-  INITIAL_MANUFACTURING_ORDERS,
   canReadModule,
   hasPermission,
   type AccountingEntry,
@@ -210,10 +202,10 @@ interface AuroraContextValue {
   clearCart: () => void;
   wishlist: string[];
   toggleWishlist: (productId: string) => void;
-  notifications: typeof INITIAL_NOTIFICATIONS;
+  notifications: NotificationItem[];
   markAllNotificationsRead: () => void;
   markNotificationRead: (id: string) => void;
-  emails: typeof INITIAL_EMAILS;
+  emails: EmailItem[];
   toggleStarEmail: (id: string) => void;
   markEmailRead: (id: string) => void;
   sendEmail: (to: string, subject: string, body: string) => void;
@@ -291,63 +283,37 @@ const DEFAULT_SETTINGS: ThemeSettings = {
   language: 'EN',
 };
 
-const INITIAL_INVOICES: InvoiceRecord[] = [
-  {
-    id: 'INV-2026-089',
-    client: 'Northstar Labs Inc.',
-    email: 'billing@northstar.io',
-    issueDate: 'Dec 02, 2026',
-    dueDate: 'Dec 22, 2026',
-    status: 'Paid',
-    items: [
-      { id: '1', description: 'Shanty Cotton Seat — Studio Edition', quantity: 12, unitPrice: 981 },
-      { id: '2', description: 'White-Glove Commercial Installation', quantity: 1, unitPrice: 650 },
-    ],
-    taxRate: 8,
-    discount: 400,
-  },
-  {
-    id: 'INV-2026-090',
-    client: 'Koto Hospitality Group',
-    email: 'ap@koto-studio.jp',
-    issueDate: 'Dec 08, 2026',
-    dueDate: 'Dec 28, 2026',
-    status: 'Pending',
-    items: [
-      { id: '1', description: 'Nordic Velvet Loveseat (Emerald)', quantity: 8, unitPrice: 745 },
-      { id: '2', description: 'Rustic Rubber Chair (Ochre)', quantity: 14, unitPrice: 609 },
-    ],
-    taxRate: 10,
-    discount: 0,
-  },
-  {
-    id: 'INV-2026-091',
-    client: 'Atelier Laurent SARL',
-    email: 'sophia@atelier-laurent.fr',
-    issueDate: 'Nov 19, 2026',
-    dueDate: 'Dec 05, 2026',
-    status: 'Overdue',
-    items: [
-      { id: '1', description: 'Practical Soft Couch', quantity: 6, unitPrice: 199 },
-    ],
-    taxRate: 10,
-    discount: 50,
-  },
-];
+export interface NotificationItem {
+  id: string;
+  title: string;
+  detail: string;
+  time: string;
+  unread: boolean;
+  category: string;
+}
 
-const INITIAL_EVENTS: CalendarEventItem[] = [
-  { id: 'EV-1', title: 'Q4 Ecommerce Inventory Sync', date: '2026-12-13', time: '10:00 AM', category: 'Meeting' },
-  { id: 'EV-2', title: 'Mupikou v2.5 Release Readiness', date: '2026-12-15', time: '02:30 PM', category: 'Release' },
-  { id: 'EV-3', title: 'Enterprise Deal Review: Koto', date: '2026-12-18', time: '11:00 AM', category: 'Deadline' },
-  { id: 'EV-4', title: 'Design System Critique', date: '2026-12-21', time: '04:00 PM', category: 'Meeting' },
-];
+export interface EmailItem {
+  id: string;
+  from: string;
+  email: string;
+  subject: string;
+  preview: string;
+  body: string;
+  time: string;
+  folder: 'inbox' | 'sent';
+  unread: boolean;
+  starred: boolean;
+}
 
-const INITIAL_PROJECTS: ProjectRecord[] = [
-  { id: 'PRJ-1', name: 'Mupikou Storefront Redesign', client: 'Wanzcorporation Commerce', lead: 'Elena Brooks', progress: 78, status: 'Running', deadline: 'Dec 24, 2026', budget: 48000, tasksTotal: 32, tasksDone: 25 },
-  { id: 'PRJ-2', name: 'EU Multi-Warehouse Fulfillment', client: 'Logistics Core', lead: 'Marcus Shaw', progress: 92, status: 'Due Soon', deadline: 'Dec 17, 2026', budget: 72000, tasksTotal: 25, tasksDone: 23 },
-  { id: 'PRJ-3', name: 'CRM Automated Lead Scoring', client: 'Revenue Ops', lead: 'Nadia Patel', progress: 100, status: 'Completed', deadline: 'Dec 05, 2026', budget: 35000, tasksTotal: 18, tasksDone: 18 },
-  { id: 'PRJ-4', name: 'HRM Self-Service Payroll Portal', client: 'People Ops', lead: 'Samira Khan', progress: 64, status: 'Running', deadline: 'Jan 12, 2027', budget: 54000, tasksTotal: 28, tasksDone: 18 },
-];
+const EMPTY_EMPLOYEE: ErpEmployee = {
+  id: '',
+  name: '',
+  email: '',
+  roleId: '',
+  department: '',
+  location: '',
+  status: 'Active',
+};
 
 const AuroraContext = createContext<AuroraContextValue | null>(null);
 
@@ -361,9 +327,7 @@ const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'S
 
 function parseInitialSettings(): ThemeSettings {
   try {
-    const saved =
-      localStorage.getItem('mupikou_theme_settings') ||
-      localStorage.getItem('aurora_theme_settings');
+    const saved = localStorage.getItem(THEME_SETTINGS_KEY);
     const base = saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : { ...DEFAULT_SETTINGS };
     const params = new URLSearchParams(window.location.search);
     const navType = params.get('navigationMenuType') as NavMenuType | null;
@@ -377,15 +341,6 @@ function parseInitialSettings(): ThemeSettings {
     return base;
   } catch {
     return DEFAULT_SETTINGS;
-  }
-}
-
-function loadStoredWithFallback<T>(key: string, legacyKey: string | null, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key) ?? (legacyKey ? localStorage.getItem(legacyKey) : null);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
   }
 }
 
@@ -411,89 +366,51 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const authTokenRef = React.useRef<string | null>(null);
 
-  const [products, setProducts] = useState<ProductItem[]>(() =>
-    loadStoredWithFallback('mupikou_products', 'aurora_products', INITIAL_PRODUCTS)
-  );
-  const [stockMovements, setStockMovements] = useState<StockMovement[]>(() =>
-    loadStoredWithFallback('mupikou_stock_movements', 'aurora_stock_movements', INITIAL_STOCK_MOVEMENTS)
-  );
-  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(() =>
-    loadStoredWithFallback('mupikou_purchase_orders', 'aurora_purchase_orders', INITIAL_PURCHASE_ORDERS)
-  );
-  const [orders, setOrders] = useState<OrderRecord[]>(() =>
-    loadStoredWithFallback('mupikou_orders', 'aurora_orders', INITIAL_ORDERS)
-  );
-  const [deals, setDeals] = useState<DealItem[]>(() =>
-    loadStoredWithFallback('mupikou_deals', 'aurora_deals', INITIAL_DEALS)
-  );
-  const [kanbanTasks, setKanbanTasks] = useState<KanbanTask[]>(() =>
-    loadStoredWithFallback('mupikou_kanban', 'aurora_kanban', INITIAL_KANBAN_TASKS)
-  );
-  const [cart, setCart] = useState<CartItem[]>(() =>
-    loadStoredWithFallback('mupikou_cart', 'aurora_cart', [
-      { productId: '1', name: 'Shanty Cotton Seat', price: 981, quantity: 1, image: INITIAL_PRODUCTS[0].image, variant: 'Charcoal / Steel' },
-      { productId: '3', name: 'Rustic Rubber Chair', price: 609, quantity: 1, image: INITIAL_PRODUCTS[2].image, variant: 'Mustard Ochre' },
-    ])
-  );
-  const [wishlist, setWishlist] = useState<string[]>(() =>
-    loadStoredWithFallback('mupikou_wishlist', 'aurora_wishlist', ['1', '2', '10'])
-  );
-  const [notifications, setNotifications] = useState(() =>
-    loadStoredWithFallback('mupikou_notifications', null, INITIAL_NOTIFICATIONS)
-  );
-  const [emails, setEmails] = useState(() =>
-    loadStoredWithFallback('mupikou_emails', null, INITIAL_EMAILS)
-  );
-  const [payroll, setPayroll] = useState<PayrollRecord[]>(() =>
-    loadStoredWithFallback('mupikou_payroll', null, INITIAL_PAYROLL)
-  );
-  const [invoices, setInvoices] = useState<InvoiceRecord[]>(() =>
-    loadStoredWithFallback('mupikou_invoices', 'aurora_invoices', INITIAL_INVOICES)
-  );
-  const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>(() =>
-    loadStoredWithFallback('mupikou_events', 'aurora_events', INITIAL_EVENTS)
-  );
-  const [projects, setProjects] = useState<ProjectRecord[]>(() =>
-    loadStoredWithFallback('mupikou_projects', 'aurora_projects', INITIAL_PROJECTS)
-  );
+  const [products, setProducts] = useState<ProductItem[]>([]);
+  const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
+  const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [deals, setDeals] = useState<DealItem[]>([]);
+  const [kanbanTasks, setKanbanTasks] = useState<KanbanTask[]>([]);
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [wishlist, setWishlist] = useState<string[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [emails, setEmails] = useState<EmailItem[]>([]);
+  const [payroll, setPayroll] = useState<PayrollRecord[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>([]);
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [roles, setRoles] = useState<ErpRole[]>(() =>
-    loadStoredWithFallback('mupikou_erp_roles', null, INITIAL_ERP_ROLES)
+    INITIAL_ERP_ROLES.map((r) => ({ ...r, permissionIds: [...r.permissionIds] }))
   );
-  const [employees, setEmployees] = useState<ErpEmployee[]>(() =>
-    loadStoredWithFallback('mupikou_erp_employees', null, INITIAL_ERP_EMPLOYEES)
-  );
-  const [activeEmployeeId, setActiveEmployeeId] = useState<string>(() =>
-    loadStoredWithFallback('mupikou_active_employee_id', null, INITIAL_ERP_EMPLOYEES[0].id)
-  );
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() =>
-    loadStoredWithFallback('mupikou_audit_logs', null, INITIAL_AUDIT_LOGS)
-  );
-  const [manufacturingOrders, setManufacturingOrders] = useState<ManufacturingOrder[]>(() =>
-    loadStoredWithFallback('mupikou_manufacturing_orders', null, INITIAL_MANUFACTURING_ORDERS)
-  );
-  const [accountingEntries, setAccountingEntries] = useState<AccountingEntry[]>(() =>
-    loadStoredWithFallback('mupikou_accounting_entries', null, INITIAL_ACCOUNTING_ENTRIES)
-  );
+  const [employees, setEmployees] = useState<ErpEmployee[]>([]);
+  const [activeEmployeeId, setActiveEmployeeId] = useState<string>('');
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [manufacturingOrders, setManufacturingOrders] = useState<ManufacturingOrder[]>([]);
+  const [accountingEntries, setAccountingEntries] = useState<AccountingEntry[]>([]);
 
   const [timerRunning, setTimerRunning] = useState(false);
-  const [timerSeconds, setTimerSeconds] = useState(4932);
+  const [timerSeconds, setTimerSeconds] = useState(0);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [isSyncing, setIsSyncing] = useState(false);
-  const [pendingQueue, setPendingQueue] = useState<PendingSyncOp[]>(() =>
-    typeof window !== 'undefined' ? safeReadJson<PendingSyncOp[]>(window.localStorage, SYNC_QUEUE_KEY, []) : []
-  );
-  const [syncMeta, setSyncMeta] = useState<SyncMeta>(() =>
-    typeof window !== 'undefined'
-      ? safeReadJson<SyncMeta>(window.localStorage, SYNC_META_KEY, DEFAULT_SYNC_META)
-      : DEFAULT_SYNC_META
-  );
+  const [pendingQueue, setPendingQueue] = useState<PendingSyncOp[]>([]);
+  const [syncMeta, setSyncMeta] = useState<SyncMeta>(DEFAULT_SYNC_META);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
+
+  const authUserRef = React.useRef<AuthUserInfo | null>(null);
+  authUserRef.current = authUser;
+  const activeTenantRef = React.useRef<TenantScope | null>(null);
+  const loadedScopeRef = React.useRef<string | null>(null);
+  const initialSyncedScopeRef = React.useRef<string | null>(null);
+  const syncMetaRef = React.useRef<SyncMeta>(syncMeta);
+  syncMetaRef.current = syncMeta;
 
   const activeEmployee = React.useMemo(() => {
     if (authUser) {
-      const effectiveRoleId = authUser.role === 'owner' ? 'role_admin' : authUser.rbacRoleId || 'role_sales';
+      const effectiveRoleId = authUser.role === 'owner' ? 'role_admin' : authUser.rbacRoleId || '';
       return {
         id: authUser.id,
         name: authUser.name,
@@ -504,7 +421,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         status: (authUser.actif === false ? 'Suspended' : 'Active') as 'Active' | 'Suspended',
       };
     }
-    return employees.find((e) => e.id === activeEmployeeId) || employees[0] || INITIAL_ERP_EMPLOYEES[0];
+    return employees.find((e) => e.id === activeEmployeeId) || employees[0] || EMPTY_EMPLOYEE;
   }, [authUser, employees, activeEmployeeId]);
 
   const activeRole = React.useMemo((): ErpRole => {
@@ -587,38 +504,73 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     root.setAttribute('data-preset', settings.themePreset);
     root.setAttribute('dir', settings.rtl ? 'rtl' : 'ltr');
     try {
-      localStorage.setItem('mupikou_theme_settings', JSON.stringify(settings));
+      localStorage.setItem(THEME_SETTINGS_KEY, JSON.stringify(settings));
     } catch {
       // ignore storage quota errors
     }
   }, [settings]);
 
+  const applyBusinessState = useCallback((state: TenantBusinessState) => {
+    setProducts(state.products as ProductItem[]);
+    setStockMovements(state.stockMovements as StockMovement[]);
+    setPurchaseOrders(state.purchaseOrders as PurchaseOrder[]);
+    setOrders(state.orders as OrderRecord[]);
+    setDeals(state.deals as DealItem[]);
+    setKanbanTasks(state.kanbanTasks as KanbanTask[]);
+    setCart(state.cart as CartItem[]);
+    setWishlist(state.wishlist);
+    setInvoices(state.invoices as InvoiceRecord[]);
+    setCalendarEvents(state.calendarEvents as CalendarEventItem[]);
+    setProjects(state.projects as ProjectRecord[]);
+    setPayroll(state.payroll as PayrollRecord[]);
+    setNotifications(state.notifications as NotificationItem[]);
+    setEmails(state.emails as EmailItem[]);
+    setRoles(state.roles);
+    setEmployees(state.employees as ErpEmployee[]);
+    setActiveEmployeeId(state.activeEmployeeId);
+    setAuditLogs(state.auditLogs as AuditLogEntry[]);
+    setManufacturingOrders(state.manufacturingOrders as ManufacturingOrder[]);
+    setAccountingEntries(state.accountingEntries as AccountingEntry[]);
+    setPendingQueue(state.pendingQueue);
+    setSyncMeta(state.syncMeta);
+    syncMetaRef.current = state.syncMeta;
+  }, []);
+
+  // Persist ONLY under the authenticated user's (companyId, userId) scope after hydration
   useEffect(() => {
-    try {
-      localStorage.setItem('mupikou_products', JSON.stringify(products));
-      localStorage.setItem('mupikou_stock_movements', JSON.stringify(stockMovements));
-      localStorage.setItem('mupikou_purchase_orders', JSON.stringify(purchaseOrders));
-      localStorage.setItem('mupikou_orders', JSON.stringify(orders));
-      localStorage.setItem('mupikou_deals', JSON.stringify(deals));
-      localStorage.setItem('mupikou_kanban', JSON.stringify(kanbanTasks));
-      localStorage.setItem('mupikou_cart', JSON.stringify(cart));
-      localStorage.setItem('mupikou_wishlist', JSON.stringify(wishlist));
-      localStorage.setItem('mupikou_invoices', JSON.stringify(invoices));
-      localStorage.setItem('mupikou_events', JSON.stringify(calendarEvents));
-      localStorage.setItem('mupikou_projects', JSON.stringify(projects));
-      localStorage.setItem('mupikou_payroll', JSON.stringify(payroll));
-      localStorage.setItem('mupikou_notifications', JSON.stringify(notifications));
-      localStorage.setItem('mupikou_emails', JSON.stringify(emails));
-      localStorage.setItem('mupikou_erp_roles', JSON.stringify(roles));
-      localStorage.setItem('mupikou_erp_employees', JSON.stringify(employees));
-      localStorage.setItem('mupikou_active_employee_id', JSON.stringify(activeEmployeeId));
-      localStorage.setItem('mupikou_audit_logs', JSON.stringify(auditLogs));
-      localStorage.setItem('mupikou_manufacturing_orders', JSON.stringify(manufacturingOrders));
-      localStorage.setItem('mupikou_accounting_entries', JSON.stringify(accountingEntries));
-    } catch {
-      // ignore storage quota errors
-    }
+    if (typeof window === 'undefined' || !authUser || !loadedScope) return;
+    const currentScopeKey = makeTenantScopeKey(authUser.companyId, authUser.id);
+    if (loadedScope !== currentScopeKey) return;
+    saveTenantBusinessState(
+      window.localStorage,
+      { companyId: authUser.companyId, userId: authUser.id },
+      {
+        products,
+        stockMovements,
+        purchaseOrders,
+        orders,
+        deals,
+        kanbanTasks,
+        cart,
+        wishlist,
+        invoices,
+        calendarEvents,
+        projects,
+        payroll,
+        notifications,
+        emails,
+        employees,
+        activeEmployeeId,
+        auditLogs,
+        manufacturingOrders,
+        accountingEntries,
+        pendingQueue,
+        syncMeta,
+      }
+    );
   }, [
+    authUser,
+    loadedScope,
     products,
     stockMovements,
     purchaseOrders,
@@ -633,23 +585,14 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     payroll,
     notifications,
     emails,
-    roles,
     employees,
     activeEmployeeId,
     auditLogs,
     manufacturingOrders,
     accountingEntries,
+    pendingQueue,
+    syncMeta,
   ]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    safeWriteJson(window.localStorage, SYNC_QUEUE_KEY, pendingQueue);
-  }, [pendingQueue]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    safeWriteJson(window.localStorage, SYNC_META_KEY, syncMeta);
-  }, [syncMeta]);
 
   const buildSnapshot = useCallback(
     (): WorkspaceSnapshot => ({
@@ -667,7 +610,6 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       payroll,
       notifications,
       emails,
-      roles,
       employees,
       auditLogs,
       manufacturingOrders,
@@ -688,13 +630,15 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       payroll,
       notifications,
       emails,
-      roles,
       employees,
       auditLogs,
       manufacturingOrders,
       accountingEntries,
     ]
   );
+
+  const snapshotRef = React.useRef<WorkspaceSnapshot>(buildSnapshot());
+  snapshotRef.current = buildSnapshot();
 
   const applyRemoteSnapshot = useCallback((remote: WorkspaceSnapshot) => {
     if (Array.isArray(remote.products)) setProducts(remote.products as ProductItem[]);
@@ -709,10 +653,10 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     if (Array.isArray(remote.calendarEvents)) setCalendarEvents(remote.calendarEvents as CalendarEventItem[]);
     if (Array.isArray(remote.projects)) setProjects(remote.projects as ProjectRecord[]);
     if (Array.isArray(remote.payroll)) setPayroll(remote.payroll as PayrollRecord[]);
-    if (Array.isArray(remote.notifications)) setNotifications(remote.notifications as typeof INITIAL_NOTIFICATIONS);
-    if (Array.isArray(remote.emails)) setEmails(remote.emails as typeof INITIAL_EMAILS);
+    if (Array.isArray(remote.notifications)) setNotifications(remote.notifications as NotificationItem[]);
+    if (Array.isArray(remote.emails)) setEmails(remote.emails as EmailItem[]);
     // Roles are managed exclusively by /api/roles (Neon single source of truth)
-    if (Array.isArray(remote.employees) && remote.employees.length > 0) setEmployees(remote.employees as ErpEmployee[]);
+    if (Array.isArray(remote.employees)) setEmployees(remote.employees as ErpEmployee[]);
     if (Array.isArray(remote.auditLogs)) setAuditLogs(remote.auditLogs as AuditLogEntry[]);
     if (Array.isArray(remote.manufacturingOrders)) {
       setManufacturingOrders(remote.manufacturingOrders as ManufacturingOrder[]);
@@ -727,35 +671,88 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const pendingQueueRef = React.useRef<PendingSyncOp[]>(pendingQueue);
   pendingQueueRef.current = pendingQueue;
 
-  const refreshHealthStatus = useCallback(async (tokenOverride?: string) => {
-    const activeToken = tokenOverride || authTokenRef.current;
-    if (!activeToken) return;
-    try {
-      const res = await fetch('/api/health', {
-        headers: { Authorization: `Bearer ${activeToken}` },
-      });
-      if (res.status === 401) {
-        authTokenRef.current = null;
-        setAuthUser(null);
-        return;
-      }
-      if (!res.ok) return;
-      const health = (await res.json()) as {
-        databaseConfigured?: boolean;
-        provider?: 'neon-postgres' | 'local-storage';
-      };
-      setSyncMeta((prev) => ({
-        ...prev,
-        databaseConfigured: Boolean(health.databaseConfigured),
-        provider: health.databaseConfigured ? 'neon-postgres' : 'local-storage',
-      }));
-    } catch {
-      // Offline or unreachable
+  const clearSessionAndResetState = useCallback(() => {
+    const prevScope = activeTenantRef.current;
+    if (typeof window !== 'undefined' && prevScope) {
+      clearTenantStorage(window.localStorage, prevScope);
     }
-  }, []);
+    activeTenantRef.current = null;
+    loadedScopeRef.current = null;
+    initialSyncedScopeRef.current = null;
+    authTokenRef.current = null;
+    setLoadedScope(null);
+    setAuthUser(null);
+    setTimerRunning(false);
+    setTimerSeconds(0);
+    applyBusinessState(buildEmptyBusinessState(DEFAULT_SYNC_META.workspaceId));
+  }, [applyBusinessState]);
+
+  const activateAuthenticatedUser = useCallback(
+    (user: AuthUserInfo, token: string) => {
+      const nextScope: TenantScope = { companyId: user.companyId, userId: user.id };
+      const nextScopeKey = makeTenantScopeKey(nextScope.companyId, nextScope.userId);
+      const prevScope = activeTenantRef.current;
+      const prevScopeKey = prevScope ? makeTenantScopeKey(prevScope.companyId, prevScope.userId) : null;
+
+      if (prevScope && prevScopeKey !== nextScopeKey && typeof window !== 'undefined') {
+        clearTenantStorage(window.localStorage, prevScope);
+      }
+      if (prevScopeKey !== nextScopeKey) {
+        loadedScopeRef.current = null;
+        initialSyncedScopeRef.current = null;
+        setLoadedScope(null);
+        setTimerRunning(false);
+        setTimerSeconds(0);
+        const tenantState =
+          typeof window !== 'undefined'
+            ? loadTenantBusinessState(window.localStorage, nextScope, user.workspaceId)
+            : buildEmptyBusinessState(user.workspaceId);
+        applyBusinessState(tenantState);
+        activeTenantRef.current = nextScope;
+        loadedScopeRef.current = nextScopeKey;
+        setLoadedScope(nextScopeKey);
+      }
+
+      authTokenRef.current = token;
+      setAuthUser(user);
+      setAuthChecking(false);
+    },
+    [applyBusinessState]
+  );
+
+  const refreshHealthStatus = useCallback(
+    async (tokenOverride?: string) => {
+      const activeToken = tokenOverride || authTokenRef.current;
+      if (!activeToken) return;
+      const startedScope = loadedScopeRef.current;
+      try {
+        const res = await fetch('/api/health', {
+          headers: { Authorization: `Bearer ${activeToken}` },
+        });
+        if (res.status === 401) {
+          clearSessionAndResetState();
+          return;
+        }
+        if (!res.ok) return;
+        if (startedScope !== loadedScopeRef.current) return;
+        const health = (await res.json()) as {
+          databaseConfigured?: boolean;
+          provider?: 'neon-postgres' | 'local-storage';
+        };
+        setSyncMeta((prev) => ({
+          ...prev,
+          databaseConfigured: Boolean(health.databaseConfigured),
+          provider: health.databaseConfigured ? 'neon-postgres' : 'local-storage',
+        }));
+      } catch {
+        // Offline or unreachable
+      }
+    },
+    [clearSessionAndResetState]
+  );
 
   const performSync = useCallback(
-    async (options?: { manual?: boolean; tokenOverride?: string; workspaceIdOverride?: string }) => {
+    async (options?: { manual?: boolean }) => {
       const manual = Boolean(options?.manual);
       if (syncInFlightRef.current) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -763,7 +760,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         if (manual) {
           showToast(
             tr(
-              'Offline: changes saved in localStorage and queued for sync.',
+              'Offline: changes saved locally and queued for sync.',
               'Hors ligne : modifications enregistrées en local et mises en file d’attente.',
               'Sin conexión: cambios guardados localmente en cola.',
               'Offline: Änderungen lokal gespeichert und zur Synchronisierung vorgemerkt.'
@@ -773,22 +770,17 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const activeToken = options?.tokenOverride || authTokenRef.current;
-      const activeWorkspaceId = options?.workspaceIdOverride || syncMeta.workspaceId;
+      const activeUser = authUserRef.current;
+      const activeToken = authTokenRef.current;
+      const authScope = activeUser ? makeTenantScopeKey(activeUser.companyId, activeUser.id) : null;
 
-      if (!activeToken) {
-        if (manual) {
-          showToast(
-            tr(
-              'Changes saved locally. Sign in to your company workspace to sync with the cloud.',
-              'Modifications enregistrées localement. Connectez-vous à votre espace entreprise pour synchroniser.',
-              'Cambios guardados localmente. Inicia sesión para sincronizar.',
-              'Lokal gespeichert. Zum Synchronisieren im Unternehmensbereich anmelden.'
-            )
-          );
-        }
+      // Strictly block any sync before the connected company's workspace state is loaded
+      if (!isSyncAllowedForScope({ authScope, loadedScope: loadedScopeRef.current, hasToken: Boolean(activeToken) })) {
         return;
       }
+
+      const activeWorkspaceId = activeUser!.workspaceId;
+      const syncScopeAtStart = authScope;
 
       syncInFlightRef.current = true;
       setIsSyncing(true);
@@ -800,9 +792,9 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           credentials: 'same-origin',
           headers: authHeaders,
         });
+        if (loadedScopeRef.current !== syncScopeAtStart) return;
         if (pullRes.status === 401) {
-          authTokenRef.current = null;
-          setAuthUser(null);
+          clearSessionAndResetState();
           if (manual) {
             showToast(
               tr(
@@ -825,14 +817,16 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           version: number;
           updatedAt: string | null;
         };
+        if (loadedScopeRef.current !== syncScopeAtStart) return;
 
-        const localSnapshot = buildSnapshot();
+        const localSnapshot = snapshotRef.current;
         const currentQueue = pendingQueueRef.current;
+        const currentMeta = syncMetaRef.current;
         const reconciled = reconcileWorkspaceState({
           local: localSnapshot,
           remote: pullData.snapshot,
           pendingQueue: currentQueue,
-          localVersion: syncMeta.version,
+          localVersion: currentMeta.version,
           remoteVersion: pullData.version || 0,
         });
 
@@ -859,10 +853,16 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        if (reconciled.shouldPush || manual) {
+        // Never push an empty initial snapshot for a brand-new company automatically
+        const shouldActuallyPush =
+          manual ||
+          currentQueue.length > 0 ||
+          (reconciled.shouldPush && hasBusinessSnapshotData(reconciled.merged));
+
+        if (shouldActuallyPush) {
           const batchOps = [...currentQueue];
           const ackedIds = new Set(batchOps.map((op) => op.id));
-          let baseVersion = Math.max(syncMeta.version, pullData.version || 0);
+          let baseVersion = Math.max(currentMeta.version, pullData.version || 0);
           let payloadSnapshot = reconciled.merged;
 
           let pushRes = await fetch('/api/sync', {
@@ -879,12 +879,14 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
               pendingOperations: batchOps,
             }),
           });
+          if (loadedScopeRef.current !== syncScopeAtStart) return;
 
           if (pushRes.status === 409) {
             const conflictData = (await pushRes.json()) as {
               serverVersion?: number;
               serverSnapshot?: Partial<WorkspaceSnapshot> | null;
             };
+            if (loadedScopeRef.current !== syncScopeAtStart) return;
             const mergedSnapshot = mergeConflictingSnapshots(payloadSnapshot, conflictData.serverSnapshot);
             applyRemoteSnapshot(mergedSnapshot);
             payloadSnapshot = mergedSnapshot;
@@ -904,11 +906,11 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
                 pendingOperations: batchOps,
               }),
             });
+            if (loadedScopeRef.current !== syncScopeAtStart) return;
           }
 
           if (pushRes.status === 401) {
-            authTokenRef.current = null;
-            setAuthUser(null);
+            clearSessionAndResetState();
             return;
           }
           if (pushRes.status === 403) {
@@ -925,8 +927,8 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
             syncedAt: string;
             version: number;
           };
+          if (loadedScopeRef.current !== syncScopeAtStart) return;
 
-          // Only remove operations that were actually included in this acknowledged batch
           setPendingQueue((prev) => removeAckedOperations(prev, ackedIds));
           setSyncMeta((prev) => ({
             ...prev,
@@ -941,10 +943,10 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
             showToast(
               pushData.configured
                 ? tr(
-                    'Synced with Neon PostgreSQL & localStorage.',
-                    'Synchronisé avec Neon PostgreSQL et localStorage.',
-                    'Sincronizado con Neon PostgreSQL y localStorage.',
-                    'Mit Neon PostgreSQL und localStorage synchronisiert.'
+                    'Synced with Neon PostgreSQL & local cache.',
+                    'Synchronisé avec Neon PostgreSQL et le cache local.',
+                    'Sincronizado con Neon PostgreSQL y caché local.',
+                    'Mit Neon PostgreSQL und lokalem Cache synchronisiert.'
                   )
                 : tr(
                     'Saved locally & synced to session workspace.',
@@ -974,13 +976,13 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           }
         }
       } catch {
-        // Keep mutations safely in localStorage queue while offline or unreachable
+        // Keep mutations safely in scoped localStorage queue while offline or unreachable
       } finally {
         syncInFlightRef.current = false;
         setIsSyncing(false);
       }
     },
-    [applyRemoteSnapshot, buildSnapshot, refreshHealthStatus, showToast, syncMeta.version, syncMeta.workspaceId, tr]
+    [applyRemoteSnapshot, clearSessionAndResetState, showToast, tr]
   );
 
   const syncNow = useCallback(
@@ -1003,26 +1005,13 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok || !data.ok || !data.token || !data.user) {
           return { ok: false, error: data.error || 'Registration failed.' };
         }
-        authTokenRef.current = data.token;
-        setAuthUser(data.user);
-        setAuthChecking(false);
-        setSyncMeta((prev) => ({
-          ...prev,
-          workspaceId: data.user!.workspaceId,
-          version: 0,
-        }));
-        void refreshHealthStatus(data.token);
-        void performSync({
-          manual: false,
-          tokenOverride: data.token,
-          workspaceIdOverride: data.user.workspaceId,
-        });
+        activateAuthenticatedUser(data.user, data.token);
         return { ok: true };
       } catch {
         return { ok: false, error: 'Network error during registration.' };
       }
     },
-    [performSync, refreshHealthStatus]
+    [activateAuthenticatedUser]
   );
 
   const loginCompany = useCallback(
@@ -1038,26 +1027,13 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok || !data.ok || !data.token || !data.user) {
           return { ok: false, error: data.error || 'Invalid credentials.' };
         }
-        authTokenRef.current = data.token;
-        setAuthUser(data.user);
-        setAuthChecking(false);
-        setSyncMeta((prev) => ({
-          ...prev,
-          workspaceId: data.user!.workspaceId,
-          version: 0,
-        }));
-        void refreshHealthStatus(data.token);
-        void performSync({
-          manual: false,
-          tokenOverride: data.token,
-          workspaceIdOverride: data.user.workspaceId,
-        });
+        activateAuthenticatedUser(data.user, data.token);
         return { ok: true };
       } catch {
         return { ok: false, error: 'Network error during sign in.' };
       }
     },
-    [performSync, refreshHealthStatus]
+    [activateAuthenticatedUser]
   );
 
   const changePassword = useCallback(async (newPassword: string): Promise<AuthActionResult> => {
@@ -1096,8 +1072,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
       });
       if (!res.ok) {
         if (res.status === 401) {
-          authTokenRef.current = null;
-          setAuthUser(null);
+          clearSessionAndResetState();
         }
         return;
       }
@@ -1108,28 +1083,23 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         user?: AuthUserInfo | null;
       };
       if (data.ok && data.authenticated && data.user) {
-        if (data.token) {
-          authTokenRef.current = data.token;
+        const nextToken = data.token || existingToken;
+        if (nextToken) {
+          activateAuthenticatedUser(data.user, nextToken);
+        } else {
+          setAuthUser(data.user);
         }
-        setAuthUser(data.user);
       } else {
-        authTokenRef.current = null;
-        setAuthUser(null);
+        clearSessionAndResetState();
       }
     } catch {
       // Keep current session state on transient network error
     }
-  }, []);
+  }, [activateAuthenticatedUser, clearSessionAndResetState]);
 
   const logoutCompany = useCallback(() => {
-    authTokenRef.current = null;
-    setAuthUser(null);
+    clearSessionAndResetState();
     setAuthChecking(false);
-    setSyncMeta((prev) => ({
-      ...prev,
-      workspaceId: DEFAULT_SYNC_META.workspaceId,
-      version: 0,
-    }));
     void fetch('/api/auth', {
       method: 'POST',
       credentials: 'same-origin',
@@ -1141,7 +1111,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     }
     setCurrentPath('/authentication/default/jwt/login');
     window.scrollTo({ top: 0, behavior: 'auto' });
-  }, []);
+  }, [clearSessionAndResetState]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -1159,6 +1129,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     };
   }, [performSync]);
 
+  // Restore session on mount (no sync or business read before user is verified)
   useEffect(() => {
     if (initialHealthDoneRef.current) return;
     initialHealthDoneRef.current = true;
@@ -1170,8 +1141,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           headers: existingToken ? { Authorization: `Bearer ${existingToken}` } : undefined,
         });
         if (!res.ok) {
-          authTokenRef.current = null;
-          setAuthUser(null);
+          clearSessionAndResetState();
           return;
         }
         const data = (await res.json()) as {
@@ -1183,41 +1153,42 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         if (data.ok && data.authenticated && data.user) {
           const activeToken = data.token || existingToken;
           if (activeToken) {
-            authTokenRef.current = activeToken;
-          }
-          setAuthUser(data.user);
-          setSyncMeta((prev) => ({
-            ...prev,
-            workspaceId: data.user!.workspaceId,
-          }));
-          if (activeToken) {
-            void refreshHealthStatus(activeToken);
-            void performSync({
-              manual: false,
-              tokenOverride: activeToken,
-              workspaceIdOverride: data.user.workspaceId,
-            });
+            activateAuthenticatedUser(data.user, activeToken);
+          } else {
+            clearSessionAndResetState();
           }
         } else {
-          authTokenRef.current = null;
-          setAuthUser(null);
+          clearSessionAndResetState();
         }
       } catch {
-        authTokenRef.current = null;
-        setAuthUser(null);
+        clearSessionAndResetState();
       } finally {
         setAuthChecking(false);
       }
     })();
-  }, [performSync, refreshHealthStatus]);
+  }, [activateAuthenticatedUser, clearSessionAndResetState]);
+
+  // Run initial health check & sync strictly AFTER the connected company's scope is hydrated
+  useEffect(() => {
+    if (!authUser || !loadedScope) return;
+    const activeScope = makeTenantScopeKey(authUser.companyId, authUser.id);
+    if (loadedScope !== activeScope) return;
+    if (initialSyncedScopeRef.current === activeScope) return;
+    initialSyncedScopeRef.current = activeScope;
+    const token = authTokenRef.current;
+    if (!token) return;
+    void refreshHealthStatus(token);
+    void performSync({ manual: false });
+  }, [authUser, loadedScope, performSync, refreshHealthStatus]);
 
   useEffect(() => {
-    if (!isOnline || pendingQueue.length === 0 || !authUser) return;
+    if (!isOnline || pendingQueue.length === 0 || !authUser || !loadedScope) return;
+    if (loadedScope !== makeTenantScopeKey(authUser.companyId, authUser.id)) return;
     const timer = setTimeout(() => {
       void performSync({ manual: false });
     }, 900);
     return () => clearTimeout(timer);
-  }, [authUser, isOnline, pendingQueue.length, performSync]);
+  }, [authUser, isOnline, loadedScope, pendingQueue.length, performSync]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
