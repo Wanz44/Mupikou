@@ -16,13 +16,23 @@ export interface AuthUserPublic {
   permissions?: string[];
   actif?: boolean;
   mustChangePassword?: boolean;
+  superAdmin?: boolean;
   createdAt?: string;
+}
+
+export interface StoredCompanyRecord {
+  id: string;
+  name: string;
+  ownerUserId: string;
+  actif: boolean;
+  createdAt: string;
 }
 
 export interface StoredUserRecord extends AuthUserPublic {
   passwordHash: string;
   actif: boolean;
   mustChangePassword: boolean;
+  superAdmin: boolean;
   failedLoginAttempts: number;
   lockedUntil: string | null;
   createdAt: string;
@@ -33,6 +43,9 @@ export const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
 export const PASSWORD_CHANGE_REQUIRED_CODE = 'PASSWORD_CHANGE_REQUIRED';
 export const PASSWORD_CHANGE_REQUIRED_ERROR =
   'Vous devez changer votre mot de passe temporaire avant d’accéder à l’application.';
+export const COMPANY_SUSPENDED_CODE = 'COMPANY_SUSPENDED';
+export const COMPANY_SUSPENDED_ERROR =
+  'L’accès de votre entreprise est suspendu. Contactez l’administrateur de la plateforme.';
 
 export const VALID_RBAC_ROLE_IDS = new Set(INITIAL_ERP_ROLES.map((r) => r.id));
 
@@ -44,6 +57,12 @@ export function canManageCompanyUsers(
   claims: Pick<SessionTokenPayload, 'role' | 'rbacRoleId'>
 ): boolean {
   return claims.role === 'owner' || claims.rbacRoleId === 'role_admin';
+}
+
+export function isSuperAdmin(
+  subject: { superAdmin?: boolean } | null | undefined
+): boolean {
+  return Boolean(subject && subject.superAdmin === true);
 }
 
 export function getPasswordChangeRequiredBlock(
@@ -73,6 +92,7 @@ export interface SessionTokenPayload {
   rbacRoleId?: string;
   permissions?: string[];
   mustChangePassword?: boolean;
+  superAdmin?: boolean;
   exp: number;
 }
 
@@ -83,6 +103,7 @@ const DUMMY_PASSWORD_HASH = `${crypto.randomBytes(16).toString('hex')}:${crypto.
 // In-memory store used when DATABASE_URL is not configured (local/preview)
 const memoryUsersByEmail = new Map<string, StoredUserRecord>();
 const memoryUsersById = new Map<string, StoredUserRecord>();
+const memoryCompaniesById = new Map<string, StoredCompanyRecord>();
 
 let authSchemaPromise: Promise<void> | null = null;
 let authSchemaDsn: string | null = null;
@@ -121,9 +142,11 @@ export async function ensureAuthSchema(): Promise<NeonQueryFunction<false, false
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         owner_user_id TEXT NOT NULL,
+        actif BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `;
+    await sql`ALTER TABLE mupikou_companies ADD COLUMN IF NOT EXISTS actif BOOLEAN NOT NULL DEFAULT TRUE`;
     await sql`
       CREATE TABLE IF NOT EXISTS mupikou_users (
         id TEXT PRIMARY KEY,
@@ -134,12 +157,14 @@ export async function ensureAuthSchema(): Promise<NeonQueryFunction<false, false
         role TEXT NOT NULL DEFAULT 'owner',
         rbac_role_id TEXT NOT NULL DEFAULT 'role_sales',
         actif BOOLEAN NOT NULL DEFAULT TRUE,
+        super_admin BOOLEAN NOT NULL DEFAULT FALSE,
         doit_changer_mdp BOOLEAN NOT NULL DEFAULT FALSE,
         failed_login_attempts INTEGER NOT NULL DEFAULT 0,
         locked_until TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `;
+    await sql`ALTER TABLE mupikou_users ADD COLUMN IF NOT EXISTS super_admin BOOLEAN NOT NULL DEFAULT FALSE`;
     await sql`ALTER TABLE mupikou_users ADD COLUMN IF NOT EXISTS doit_changer_mdp BOOLEAN NOT NULL DEFAULT FALSE`;
     await sql`ALTER TABLE mupikou_users ADD COLUMN IF NOT EXISTS failed_login_attempts INTEGER NOT NULL DEFAULT 0`;
     await sql`ALTER TABLE mupikou_users ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ`;
@@ -193,6 +218,7 @@ export function signSessionToken(user: AuthUserPublic): string {
     role: user.role,
     rbacRoleId: user.rbacRoleId || (user.role === 'owner' ? 'role_admin' : 'role_sales'),
     mustChangePassword: Boolean(user.mustChangePassword),
+    superAdmin: Boolean(user.superAdmin),
     exp: Date.now() + TOKEN_TTL_MS,
   };
   const headerB64 = toBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
@@ -384,7 +410,8 @@ export async function resolveActiveSession(
       const sql = await ensureAuthSchema();
       if (!sql) return null;
       const rows = (await sql`
-        SELECT u.id, u.email, u.name, u.company_id, u.role, u.rbac_role_id, u.actif, u.doit_changer_mdp, u.created_at, c.name AS company_name
+        SELECT u.id, u.email, u.name, u.company_id, u.role, u.rbac_role_id, u.actif, u.super_admin, u.doit_changer_mdp, u.created_at,
+               c.name AS company_name, c.actif AS company_actif
         FROM mupikou_users u
         JOIN mupikou_companies c ON c.id = u.company_id
         WHERE u.id = ${tokenClaims.sub}
@@ -398,17 +425,20 @@ export async function resolveActiveSession(
         role: string;
         rbac_role_id: string | null;
         actif: boolean | null;
+        super_admin: boolean | null;
         doit_changer_mdp: boolean | null;
         created_at: string | Date | null;
         company_name: string;
+        company_actif: boolean | null;
       }>;
       const row = rows[0];
-      if (!row || row.actif === false) {
+      if (!row || row.actif === false || row.company_actif === false) {
         return null;
       }
       const role = normalizeUserRole(row.role);
       const rbacRoleId = normalizeRbacRoleId(row.rbac_role_id, role);
       const mustChangePassword = row.doit_changer_mdp === true;
+      const superAdmin = row.super_admin === true;
       const roleRecord =
         role === 'owner'
           ? { name: 'Administrateur', permissionIds: [...ALL_PERMISSION_IDS] }
@@ -427,6 +457,7 @@ export async function resolveActiveSession(
         permissions,
         actif: true,
         mustChangePassword,
+        superAdmin,
         createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined,
       };
       const freshClaims: SessionTokenPayload = {
@@ -440,6 +471,7 @@ export async function resolveActiveSession(
         rbacRoleId: publicUser.rbacRoleId,
         permissions,
         mustChangePassword,
+        superAdmin,
         exp: tokenClaims.exp,
       };
       return { claims: freshClaims, user: publicUser };
@@ -453,9 +485,14 @@ export async function resolveActiveSession(
   if (!stored || stored.companyId !== tokenClaims.companyId || stored.actif === false) {
     return null;
   }
+  const company = memoryCompaniesById.get(stored.companyId);
+  if (company && company.actif === false) {
+    return null;
+  }
   const role = normalizeUserRole(stored.role);
   const rbacRoleId = normalizeRbacRoleId(stored.rbacRoleId, role);
   const mustChangePassword = stored.mustChangePassword === true;
+  const superAdmin = stored.superAdmin === true;
   const roleRecord =
     role === 'owner'
       ? { name: 'Administrateur', permissionIds: [...ALL_PERMISSION_IDS] }
@@ -466,7 +503,7 @@ export async function resolveActiveSession(
     email: stored.email,
     name: stored.name,
     companyId: stored.companyId,
-    companyName: stored.companyName,
+    companyName: company?.name || stored.companyName,
     workspaceId: stored.workspaceId,
     role,
     rbacRoleId,
@@ -474,6 +511,7 @@ export async function resolveActiveSession(
     permissions,
     actif: true,
     mustChangePassword,
+    superAdmin,
     createdAt: stored.createdAt,
   };
   const freshClaims: SessionTokenPayload = {
@@ -487,6 +525,7 @@ export async function resolveActiveSession(
     rbacRoleId: publicUser.rbacRoleId,
     permissions,
     mustChangePassword,
+    superAdmin,
     exp: tokenClaims.exp,
   };
   return { claims: freshClaims, user: publicUser };
@@ -569,6 +608,7 @@ export async function registerCompanyAccount(input: {
     permissions: [...ALL_PERMISSION_IDS],
     actif: true,
     mustChangePassword: false,
+    superAdmin: false,
     createdAt,
   };
 
@@ -580,12 +620,12 @@ export async function registerCompanyAccount(input: {
         return { ok: false, status: 409, error: 'Un compte existe déjà avec cette adresse e-mail.' };
       }
       await sql`
-        INSERT INTO mupikou_companies (id, name, owner_user_id)
-        VALUES (${companyId}, ${companyName}, ${userId})
+        INSERT INTO mupikou_companies (id, name, owner_user_id, actif)
+        VALUES (${companyId}, ${companyName}, ${userId}, TRUE)
       `;
       await sql`
-        INSERT INTO mupikou_users (id, email, name, password_hash, company_id, role, rbac_role_id, actif, doit_changer_mdp, failed_login_attempts, locked_until)
-        VALUES (${userId}, ${email}, ${name}, ${passwordHash}, ${companyId}, 'owner', 'role_admin', TRUE, FALSE, 0, NULL)
+        INSERT INTO mupikou_users (id, email, name, password_hash, company_id, role, rbac_role_id, actif, super_admin, doit_changer_mdp, failed_login_attempts, locked_until)
+        VALUES (${userId}, ${email}, ${name}, ${passwordHash}, ${companyId}, 'owner', 'role_admin', TRUE, FALSE, FALSE, 0, NULL)
       `;
       const token = signSessionToken(publicUser);
       return { ok: true, status: 201, token, user: publicUser };
@@ -595,11 +635,19 @@ export async function registerCompanyAccount(input: {
   if (memoryUsersByEmail.has(email)) {
     return { ok: false, status: 409, error: 'Un compte existe déjà avec cette adresse e-mail.' };
   }
+  memoryCompaniesById.set(companyId, {
+    id: companyId,
+    name: companyName,
+    ownerUserId: userId,
+    actif: true,
+    createdAt,
+  });
   const stored: StoredUserRecord = {
     ...publicUser,
     passwordHash,
     actif: true,
     mustChangePassword: false,
+    superAdmin: false,
     failedLoginAttempts: 0,
     lockedUntil: null,
     createdAt,
@@ -639,7 +687,8 @@ export async function loginCompanyAccount(input: {
     const sql = await ensureAuthSchema();
     if (sql) {
       const rows = (await sql`
-        SELECT u.id, u.email, u.name, u.password_hash, u.company_id, u.role, u.rbac_role_id, u.actif, u.doit_changer_mdp, u.failed_login_attempts, u.locked_until, u.created_at, c.name AS company_name
+        SELECT u.id, u.email, u.name, u.password_hash, u.company_id, u.role, u.rbac_role_id, u.actif, u.super_admin, u.doit_changer_mdp, u.failed_login_attempts, u.locked_until, u.created_at,
+               c.name AS company_name, c.actif AS company_actif
         FROM mupikou_users u
         JOIN mupikou_companies c ON c.id = u.company_id
         WHERE u.email = ${email}
@@ -653,11 +702,13 @@ export async function loginCompanyAccount(input: {
         role: 'owner' | 'member';
         rbac_role_id: string | null;
         actif: boolean | null;
+        super_admin: boolean | null;
         doit_changer_mdp: boolean | null;
         failed_login_attempts: number | null;
         locked_until: string | Date | null;
         created_at: string | Date | null;
         company_name: string;
+        company_actif: boolean | null;
       }>;
 
       const row = rows[0];
@@ -724,10 +775,19 @@ export async function loginCompanyAccount(input: {
           error: 'Ce compte est désactivé. Contactez votre administrateur.',
         };
       }
+      if (row.company_actif === false) {
+        return {
+          ok: false,
+          status: 403,
+          code: COMPANY_SUSPENDED_CODE,
+          error: COMPANY_SUSPENDED_ERROR,
+        };
+      }
 
       const role = normalizeUserRole(row.role);
       const rbacRoleId = normalizeRbacRoleId(row.rbac_role_id, role);
       const mustChangePassword = row.doit_changer_mdp === true;
+      const superAdmin = row.super_admin === true;
       const permissions = await resolvePermissionsForUser(
         { companyId: row.company_id, role, rbacRoleId },
         sql
@@ -746,6 +806,7 @@ export async function loginCompanyAccount(input: {
         permissions,
         actif: true,
         mustChangePassword,
+        superAdmin,
         createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined,
       };
       return { ok: true, status: 200, token: signSessionToken(publicUser), user: publicUser };
@@ -804,10 +865,20 @@ export async function loginCompanyAccount(input: {
       error: 'Ce compte est désactivé. Contactez votre administrateur.',
     };
   }
+  const memCompany = memoryCompaniesById.get(stored.companyId);
+  if (memCompany && memCompany.actif === false) {
+    return {
+      ok: false,
+      status: 403,
+      code: COMPANY_SUSPENDED_CODE,
+      error: COMPANY_SUSPENDED_ERROR,
+    };
+  }
 
   const role = normalizeUserRole(stored.role);
   const rbacRoleId = normalizeRbacRoleId(stored.rbacRoleId, role);
   const mustChangePassword = stored.mustChangePassword === true;
+  const superAdmin = stored.superAdmin === true;
   const permissions = await resolvePermissionsForUser({
     companyId: stored.companyId,
     role,
@@ -819,7 +890,7 @@ export async function loginCompanyAccount(input: {
     email: stored.email,
     name: stored.name,
     companyId: stored.companyId,
-    companyName: stored.companyName,
+    companyName: memCompany?.name || stored.companyName,
     workspaceId: stored.workspaceId,
     role,
     rbacRoleId,
@@ -827,6 +898,7 @@ export async function loginCompanyAccount(input: {
     permissions,
     actif: true,
     mustChangePassword,
+    superAdmin,
     createdAt: stored.createdAt,
   };
   return { ok: true, status: 200, token: signSessionToken(publicUser), user: publicUser };
@@ -880,7 +952,8 @@ export async function updateAccountPassword(
     const sql = await ensureAuthSchema();
     if (sql) {
       const rows = (await sql`
-        SELECT u.id, u.email, u.name, u.password_hash, u.company_id, u.role, u.rbac_role_id, u.actif, u.created_at, c.name AS company_name
+        SELECT u.id, u.email, u.name, u.password_hash, u.company_id, u.role, u.rbac_role_id, u.actif, u.super_admin, u.created_at,
+               c.name AS company_name, c.actif AS company_actif
         FROM mupikou_users u
         JOIN mupikou_companies c ON c.id = u.company_id
         WHERE u.id = ${claims.sub} AND u.company_id = ${claims.companyId}
@@ -894,8 +967,10 @@ export async function updateAccountPassword(
         role: string;
         rbac_role_id: string | null;
         actif: boolean | null;
+        super_admin: boolean | null;
         created_at: string | Date | null;
         company_name: string;
+        company_actif: boolean | null;
       }>;
       const row = rows[0];
       if (!row) {
@@ -907,6 +982,14 @@ export async function updateAccountPassword(
           status: 403,
           code: 'ACCOUNT_DISABLED',
           error: 'Ce compte est désactivé. Contactez votre administrateur.',
+        };
+      }
+      if (row.company_actif === false) {
+        return {
+          ok: false,
+          status: 403,
+          code: COMPANY_SUSPENDED_CODE,
+          error: COMPANY_SUSPENDED_ERROR,
         };
       }
       if (!verifyPassword(currentPassword, row.password_hash)) {
@@ -924,6 +1007,7 @@ export async function updateAccountPassword(
 
       const role = normalizeUserRole(row.role);
       const rbacRoleId = normalizeRbacRoleId(row.rbac_role_id, role);
+      const superAdmin = row.super_admin === true;
       const permissions = await resolvePermissionsForUser({ companyId: row.company_id, role, rbacRoleId }, sql);
       const roleRec = role === 'owner' ? null : await resolveRoleRecordForCompany(row.company_id, rbacRoleId, sql);
       const publicUser: AuthUserPublic = {
@@ -939,6 +1023,7 @@ export async function updateAccountPassword(
         permissions,
         actif: true,
         mustChangePassword: false,
+        superAdmin,
         createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined,
       };
       return { ok: true, status: 200, token: signSessionToken(publicUser), user: publicUser };
@@ -957,6 +1042,15 @@ export async function updateAccountPassword(
       error: 'Ce compte est désactivé. Contactez votre administrateur.',
     };
   }
+  const existingCompany = memoryCompaniesById.get(existing.companyId);
+  if (existingCompany && existingCompany.actif === false) {
+    return {
+      ok: false,
+      status: 403,
+      code: COMPANY_SUSPENDED_CODE,
+      error: COMPANY_SUSPENDED_ERROR,
+    };
+  }
   if (!verifyPassword(currentPassword, existing.passwordHash)) {
     return { ok: false, status: 401, code: 'INVALID_CURRENT_PASSWORD', error: 'L’ancien mot de passe est incorrect.' };
   }
@@ -969,6 +1063,7 @@ export async function updateAccountPassword(
 
   const role = normalizeUserRole(existing.role);
   const rbacRoleId = normalizeRbacRoleId(existing.rbacRoleId, role);
+  const superAdmin = existing.superAdmin === true;
   const permissions = await resolvePermissionsForUser({
     companyId: existing.companyId,
     role,
@@ -980,7 +1075,7 @@ export async function updateAccountPassword(
     email: existing.email,
     name: existing.name,
     companyId: existing.companyId,
-    companyName: existing.companyName,
+    companyName: existingCompany?.name || existing.companyName,
     workspaceId: existing.workspaceId,
     role,
     rbacRoleId,
@@ -988,6 +1083,7 @@ export async function updateAccountPassword(
     permissions,
     actif: true,
     mustChangePassword: false,
+    superAdmin,
     createdAt: existing.createdAt,
   };
   return { ok: true, status: 200, token: signSessionToken(publicUser), user: publicUser };
@@ -1016,7 +1112,20 @@ export function saveMemoryUser(record: StoredUserRecord): void {
   memoryUsersById.set(record.id, record);
 }
 
+export function saveMemoryCompany(record: StoredCompanyRecord): void {
+  memoryCompaniesById.set(record.id, record);
+}
+
+export function getMemoryCompanyById(companyId: string): StoredCompanyRecord | undefined {
+  return memoryCompaniesById.get(companyId);
+}
+
+export function listMemoryCompanies(): StoredCompanyRecord[] {
+  return Array.from(memoryCompaniesById.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
 export function clearMemoryAuthForTests(): void {
   memoryUsersByEmail.clear();
   memoryUsersById.clear();
+  memoryCompaniesById.clear();
 }

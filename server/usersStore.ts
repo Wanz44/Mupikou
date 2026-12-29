@@ -214,8 +214,8 @@ export async function createCompanyMember(
       }
 
       const inserted = (await sql`
-        INSERT INTO mupikou_users (id, email, name, password_hash, company_id, role, rbac_role_id, actif, doit_changer_mdp, failed_login_attempts, locked_until)
-        VALUES (${userId}, ${email}, ${name}, ${passwordHash}, ${claims.companyId}, 'member', ${rbacRoleId}, TRUE, TRUE, 0, NULL)
+        INSERT INTO mupikou_users (id, email, name, password_hash, company_id, role, rbac_role_id, actif, super_admin, doit_changer_mdp, failed_login_attempts, locked_until)
+        VALUES (${userId}, ${email}, ${name}, ${passwordHash}, ${claims.companyId}, 'member', ${rbacRoleId}, TRUE, FALSE, TRUE, 0, NULL)
         RETURNING id, email, name, company_id, role, rbac_role_id, actif, doit_changer_mdp, created_at
       `) as Array<{
         id: string;
@@ -270,6 +270,7 @@ export async function createCompanyMember(
     rbacRoleId,
     actif: true,
     mustChangePassword: true,
+    superAdmin: false,
     failedLoginAttempts: 0,
     lockedUntil: null,
     passwordHash,
@@ -385,7 +386,7 @@ export async function updateCompanyMember(
         };
       }
       const existingRows = (await sql`
-        SELECT id, email, name, company_id, role, rbac_role_id, actif, doit_changer_mdp, created_at
+        SELECT id, email, name, company_id, role, rbac_role_id, actif, super_admin, doit_changer_mdp, created_at
         FROM mupikou_users
         WHERE id = ${targetUserId}
           AND company_id = ${claims.companyId}
@@ -398,6 +399,7 @@ export async function updateCompanyMember(
         role: string;
         rbac_role_id: string | null;
         actif: boolean | null;
+        super_admin: boolean | null;
         doit_changer_mdp: boolean | null;
         created_at: string | Date | null;
       }>;
@@ -411,12 +413,14 @@ export async function updateCompanyMember(
           error: 'Utilisateur introuvable dans votre entreprise.',
         };
       }
-      if (target.role === 'owner') {
+      if (target.role === 'owner' || target.super_admin === true) {
         return {
           ok: false,
           status: 403,
-          code: 'OWNER_PROTECTED',
-          error: 'Le propriétaire ne peut pas être modifié ni désactivé.',
+          code: target.super_admin === true ? 'SUPER_ADMIN_PROTECTED' : 'OWNER_PROTECTED',
+          error: target.super_admin === true
+            ? 'Le compte super administrateur ne peut pas être modifié.'
+            : 'Le propriétaire ne peut pas être modifié ni désactivé.',
         };
       }
 
@@ -439,8 +443,19 @@ export async function updateCompanyMember(
             WHERE id = ${targetUserId}
               AND company_id = ${claims.companyId}
               AND role <> 'owner'
+              AND COALESCE(super_admin, FALSE) = FALSE
             RETURNING id, email, name, company_id, role, rbac_role_id, actif, doit_changer_mdp, created_at
-          `) as typeof existingRows)
+          `) as Array<{
+            id: string;
+            email: string;
+            name: string;
+            company_id: string;
+            role: string;
+            rbac_role_id: string | null;
+            actif: boolean | null;
+            doit_changer_mdp: boolean | null;
+            created_at: string | Date | null;
+          }>)
         : ((await sql`
             UPDATE mupikou_users
             SET rbac_role_id = ${finalRoleId},
@@ -448,8 +463,19 @@ export async function updateCompanyMember(
             WHERE id = ${targetUserId}
               AND company_id = ${claims.companyId}
               AND role <> 'owner'
+              AND COALESCE(super_admin, FALSE) = FALSE
             RETURNING id, email, name, company_id, role, rbac_role_id, actif, doit_changer_mdp, created_at
-          `) as typeof existingRows);
+          `) as Array<{
+            id: string;
+            email: string;
+            name: string;
+            company_id: string;
+            role: string;
+            rbac_role_id: string | null;
+            actif: boolean | null;
+            doit_changer_mdp: boolean | null;
+            created_at: string | Date | null;
+          }>);
 
       if (updatedRows.length === 0) {
         return {
@@ -480,12 +506,14 @@ export async function updateCompanyMember(
       error: 'Utilisateur introuvable dans votre entreprise.',
     };
   }
-  if (target.role === 'owner') {
+  if (target.role === 'owner' || target.superAdmin === true) {
     return {
       ok: false,
       status: 403,
-      code: 'OWNER_PROTECTED',
-      error: 'Le propriétaire ne peut pas être modifié ni désactivé.',
+      code: target.superAdmin === true ? 'SUPER_ADMIN_PROTECTED' : 'OWNER_PROTECTED',
+      error: target.superAdmin === true
+        ? 'Le compte super administrateur ne peut pas être modifié.'
+        : 'Le propriétaire ne peut pas être modifié ni désactivé.',
     };
   }
 

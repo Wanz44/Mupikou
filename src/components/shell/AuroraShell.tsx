@@ -31,9 +31,6 @@ import {
   Bell,
   ShieldCheck,
   AlertTriangle,
-  AlertCircle,
-  CheckCircle2,
-  Loader2,
   X,
   Tag,
   HelpCircle,
@@ -248,8 +245,6 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
     notifications,
     markAllNotificationsRead,
     showToast,
-    toasts,
-    dismissToast,
     tr,
     authUser,
     isAuthenticated,
@@ -267,13 +262,31 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const topbarRef = useRef<HTMLDivElement>(null);
 
-  const visibleSections = useMemo(
-    () => filterNavSectionsByPermission(AURORA_NAV_SECTIONS, canRead),
-    [canRead]
-  );
+  const visibleSections = useMemo(() => {
+    const sections = filterNavSectionsByPermission(AURORA_NAV_SECTIONS, canRead);
+    if (authUser?.superAdmin) {
+      return [
+        ...sections,
+        {
+          id: 'super-admin',
+          title: 'PLATEFORME',
+          items: [
+            {
+              id: 'super-admin-companies',
+              label: 'Entreprises',
+              path: '/apps/super-admin/companies',
+              icon: 'Building2',
+            },
+          ],
+        },
+      ];
+    }
+    return sections;
+  }, [authUser?.superAdmin, canRead]);
   const flatPages = useMemo(() => flattenNavItems(visibleSections), [visibleSections]);
   const filteredPages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -739,28 +752,52 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    if (isAuthenticated) {
-                      logoutCompany();
-                      showToast(
-                        tr(
-                          'Signed out of your company workspace.',
-                          'Déconnexion confirmée. Votre session et vos données locales ont été effacées.',
-                          'Sesión cerrada. Datos locales eliminados.',
-                          'Abgemeldet. Sitzung und lokale Daten gelöscht.'
-                        ),
-                        'success'
-                      );
+                  disabled={loggingOut}
+                  onClick={async () => {
+                    if (loggingOut) return;
+                    if (!isAuthenticated) {
+                      setProfileOpen(false);
+                      navigate('/authentication/default/jwt/login');
+                      return;
                     }
-                    navigate('/authentication/default/jwt/login');
+                    setLoggingOut(true);
+                    try {
+                      const res = await logoutCompany();
+                      if (res.ok) {
+                        setProfileOpen(false);
+                        showToast(
+                          tr(
+                            'Signed out successfully.',
+                            'Déconnexion réussie',
+                            'Sesión cerrada correctamente.',
+                            'Erfolgreich abgemeldet.'
+                          ),
+                          'success'
+                        );
+                      } else {
+                        showToast(
+                          res.error ||
+                            tr(
+                              'Unable to close your session on the server. Please try again.',
+                              'Impossible de fermer la session côté serveur. Veuillez réessayer.',
+                              'No se pudo cerrar la sesión en el servidor.',
+                              'Sitzung konnte auf dem Server nicht beendet werden.'
+                            ),
+                          'error'
+                        );
+                      }
+                    } finally {
+                      setLoggingOut(false);
+                    }
                   }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20 disabled:opacity-50"
                 >
                   <LogOut className="w-3.5 h-3.5" />{' '}
                   {isAuthenticated
-                    ? copy.signOut
-                    : tr('Sign In / Register', 'Connexion / Inscription', 'Iniciar sesión / Registro', 'Anmelden / Registrieren')}
+                    ? loggingOut
+                      ? tr('Signing out...', 'Déconnexion...', 'Cerrando sesión...', 'Abmelden...')
+                      : copy.signOut
+                    : tr('Sign In', 'Connexion', 'Iniciar sesión', 'Anmelden')}
                 </button>
               </div>
             )}
@@ -937,65 +974,6 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
               )}
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Accessible Toast Feedback Stack (top on mobile, bottom-right on desktop) */}
-      {toasts.length > 0 && (
-        <div
-          aria-live="polite"
-          className="fixed top-4 inset-x-4 sm:top-auto sm:bottom-5 sm:right-5 sm:left-auto z-[80] flex flex-col gap-2.5 sm:w-full sm:max-w-sm pointer-events-none"
-        >
-          {toasts.map((toast) => {
-            const isError = toast.type === 'error';
-            const isWarning = toast.type === 'warning';
-            const isLoading = toast.type === 'loading';
-            const Icon = isError
-              ? AlertCircle
-              : isWarning
-                ? AlertTriangle
-                : isLoading
-                  ? Loader2
-                  : CheckCircle2;
-
-            const styleClass = isError
-              ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/95 text-rose-900 dark:text-rose-100'
-              : isWarning
-                ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/95 text-amber-900 dark:text-amber-100'
-                : isLoading
-                  ? 'border-sky-300 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/95 text-sky-900 dark:text-sky-100'
-                  : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/95 text-emerald-900 dark:text-emerald-100';
-
-            const iconClass = isError
-              ? 'text-rose-600 dark:text-rose-400'
-              : isWarning
-                ? 'text-amber-600 dark:text-amber-400'
-                : isLoading
-                  ? 'text-sky-600 dark:text-sky-400 animate-spin'
-                  : 'text-emerald-600 dark:text-emerald-400';
-
-            return (
-              <div
-                key={toast.id}
-                role={isError ? 'alert' : 'status'}
-                aria-live={isError ? 'assertive' : 'polite'}
-                className={`pointer-events-auto flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs font-medium shadow-lg backdrop-blur-sm transition-all ${styleClass}`}
-              >
-                <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${iconClass}`} aria-hidden="true" />
-                <div className="flex-1 leading-relaxed break-words">{toast.message}</div>
-                {!isLoading && (
-                  <button
-                    type="button"
-                    onClick={() => dismissToast(toast.id)}
-                    aria-label={tr('Close notification', 'Fermer la notification', 'Cerrar notificación', 'Benachrichtigung schließen')}
-                    className="p-0.5 rounded-md opacity-70 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
         </div>
       )}
 

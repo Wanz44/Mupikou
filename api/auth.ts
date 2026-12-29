@@ -5,7 +5,6 @@ import {
   isHttpsRequest,
   isTrustedCookieRequest,
   loginCompanyAccount,
-  registerCompanyAccount,
   resolveActiveSession,
   updateAccountPassword,
 } from '../server/auth.ts';
@@ -77,16 +76,11 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
       }
 
       if (action === 'register') {
-        const result = await registerCompanyAccount({
-          email: payload.email,
-          password: payload.password,
-          name: payload.name,
-          companyName: payload.companyName,
+        res.status(403).json({
+          ok: false,
+          code: 'PUBLIC_SIGNUP_DISABLED',
+          error: 'L’inscription publique est désactivée. Contactez l’administrateur de la plateforme.',
         });
-        if (result.ok && res.setHeader) {
-          res.setHeader('Set-Cookie', buildSessionCookieHeader(result.token, isHttps));
-        }
-        res.status(result.status).json(result);
         return;
       }
 

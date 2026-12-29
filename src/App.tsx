@@ -1,6 +1,7 @@
 import React from 'react';
 import { AuroraProvider, useAurora } from './context/AuroraContext';
 import { AuroraShell } from './components/shell/AuroraShell';
+import { ToastViewport } from './components/shell/ToastViewport';
 import { RouteGuard } from './components/auth/Can';
 import { getFirstAuthorizedPath, getRequiredModuleForPath } from './utils/rbac';
 import { EcommerceDashboard } from './pages/dashboards/EcommerceDashboard';
@@ -20,6 +21,7 @@ import { HrmApp, InvoiceApp, HiringApp } from './pages/apps/HrmInvoiceHiringApps
 import { ManufacturingApp } from './pages/apps/ManufacturingApp';
 import { AccountingApp } from './pages/apps/AccountingApp';
 import { ErpAdminRbacApp } from './pages/apps/ErpAdminRbacApp';
+import { SuperAdminCompaniesPage } from './pages/apps/SuperAdminCompaniesPage';
 import {
   NeonStockArticlesPage,
   NeonStockDashboardPage,
@@ -63,7 +65,10 @@ function AuroraRouteSwitch() {
       navigate('/authentication/default/jwt/set-password');
       return;
     }
-    if (currentPath === '/authentication/default/jwt/2FA') {
+    if (
+      currentPath === '/authentication/default/jwt/2FA' ||
+      currentPath === '/authentication/default/jwt/sign-up'
+    ) {
       navigate('/authentication/default/jwt/login');
     }
   }, [authChecking, isAuthenticated, isAuthRoute, mustChangePassword, currentPath, navigate]);
@@ -90,7 +95,7 @@ function AuroraRouteSwitch() {
   // Standalone Auth & Error 404 routes
   if (isAuthRoute) {
     const mode = currentPath.split('/').pop() || 'login';
-    return <AuthPage mode={mode === '2FA' ? 'login' : mode} />;
+    return <AuthPage mode={mode === '2FA' || mode === 'sign-up' ? 'login' : mode} />;
   }
   if (path === '/error/404') {
     return <AuthPage mode="404" />;
@@ -197,6 +202,14 @@ function AuroraRouteSwitch() {
     content = <AuthPage mode="404" />;
   }
 
+  if (path === '/apps/super-admin/companies' || path.startsWith('/apps/super-admin/')) {
+    return (
+      <AuroraShell>
+        <SuperAdminCompaniesPage />
+      </AuroraShell>
+    );
+  }
+
   const requiredModule = getRequiredModuleForPath(path);
   return (
     <AuroraShell>
@@ -209,6 +222,7 @@ export default function App() {
   return (
     <AuroraProvider>
       <AuroraRouteSwitch />
+      <ToastViewport />
     </AuroraProvider>
   );
 }

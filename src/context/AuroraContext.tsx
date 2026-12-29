@@ -141,6 +141,7 @@ export interface AuthUserInfo {
   permissions?: string[];
   actif?: boolean;
   mustChangePassword?: boolean;
+  superAdmin?: boolean;
 }
 
 interface AuthActionResult {
@@ -164,19 +165,13 @@ interface AuroraContextValue {
   authUser: AuthUserInfo | null;
   authChecking: boolean;
   isAuthenticated: boolean;
-  registerCompany: (input: {
-    name: string;
-    companyName: string;
-    email: string;
-    password: string;
-  }) => Promise<AuthActionResult>;
   loginCompany: (input: { email: string; password: string }) => Promise<AuthActionResult>;
   changePassword: (input: {
     currentPassword: string;
     newPassword: string;
     confirmPassword: string;
   }) => Promise<AuthActionResult>;
-  logoutCompany: () => void;
+  logoutCompany: () => Promise<{ ok: boolean; error?: string }>;
   refreshSession: () => Promise<void>;
   getAuthToken: () => string | null;
   products: ProductItem[];
@@ -1144,28 +1139,6 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     [performSync]
   );
 
-  const registerCompany = useCallback(
-    async (input: { name: string; companyName: string; email: string; password: string }): Promise<AuthActionResult> => {
-      try {
-        const res = await fetch('/api/auth', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'register', ...input }),
-        });
-        const data = (await res.json()) as { ok: boolean; token?: string; user?: AuthUserInfo; error?: string; code?: string };
-        if (!res.ok || !data.ok || !data.token || !data.user) {
-          return { ok: false, status: res.status, code: data.code, error: data.error || 'Inscription impossible.' };
-        }
-        activateAuthenticatedUser(data.user, data.token);
-        return { ok: true, status: res.status, user: data.user };
-      } catch {
-        return { ok: false, error: 'Erreur réseau lors de l’inscription.' };
-      }
-    },
-    [activateAuthenticatedUser]
-  );
-
   const loginCompany = useCallback(
     async (input: { email: string; password: string }): Promise<AuthActionResult> => {
       try {
@@ -1272,20 +1245,42 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     }
   }, [activateAuthenticatedUser, clearSessionAndResetState]);
 
-  const logoutCompany = useCallback(() => {
+  const logoutCompany = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    const existingToken = authTokenRef.current;
+    try {
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(existingToken ? { Authorization: `Bearer ${existingToken}` } : {}),
+        },
+        body: JSON.stringify({ action: 'logout' }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || data.ok !== true) {
+        return {
+          ok: false,
+          error:
+            data.error ||
+            'Impossible de fermer la session côté serveur. Veuillez réessayer.',
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        error: 'Impossible de joindre le serveur pour fermer la session. Veuillez réessayer.',
+      };
+    }
+
     clearSessionAndResetState();
     setAuthChecking(false);
-    void fetch('/api/auth', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'logout' }),
-    }).catch(() => {});
     if (window.location.pathname !== '/authentication/default/jwt/login') {
       window.history.pushState({}, '', '/authentication/default/jwt/login');
     }
     setCurrentPath('/authentication/default/jwt/login');
     window.scrollTo({ top: 0, behavior: 'auto' });
+    return { ok: true };
   }, [clearSessionAndResetState]);
 
   useEffect(() => {
@@ -2239,7 +2234,6 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         authUser,
         authChecking,
         isAuthenticated: Boolean(authUser),
-        registerCompany,
         loginCompany,
         changePassword,
         logoutCompany,

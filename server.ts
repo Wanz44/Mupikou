@@ -11,10 +11,14 @@ import {
   isTrustedCookieRequest,
   listMemoryUsersByCompany,
   loginCompanyAccount,
-  registerCompanyAccount,
   resolveActiveSession,
   updateAccountPassword,
 } from './server/auth.ts';
+import {
+  createCompanyWithOwner,
+  listCompanies,
+  setCompanyActiveStatus,
+} from './server/companiesStore.ts';
 import {
   getHealthStatus,
   pullWorkspaceSnapshot,
@@ -109,16 +113,11 @@ async function createApp() {
         return;
       }
       if (action === 'register') {
-        const result = await registerCompanyAccount({
-          email: payload.email,
-          password: payload.password,
-          name: payload.name,
-          companyName: payload.companyName,
+        res.status(403).json({
+          ok: false,
+          code: 'PUBLIC_SIGNUP_DISABLED',
+          error: 'L’inscription publique est désactivée. Contactez l’administrateur de la plateforme.',
         });
-        if (result.ok) {
-          res.setHeader('Set-Cookie', buildSessionCookieHeader(result.token, isHttps));
-        }
-        res.status(result.status).json(result);
         return;
       }
 
@@ -160,6 +159,114 @@ async function createApp() {
       res.status(500).json({ ok: false, error: 'Authentication request failed.' });
     }
   });
+
+  app.get('/api/companies', async (req, res) => {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
+    try {
+      const result = await listCompanies(session.claims);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('GET /api/companies failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service entreprises.' });
+    }
+  });
+
+  app.post('/api/companies', async (req, res) => {
+    if (!isTrustedCookieRequest(req.headers)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      return;
+    }
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
+    const payload = req.body as Record<string, unknown> | undefined;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
+      return;
+    }
+    try {
+      const action = String(payload.action || 'create').toLowerCase();
+      if (action === 'suspend' || action === 'reactivate' || action === 'toggle_active' || action === 'update') {
+        const targetId = typeof req.query.id === 'string' ? req.query.id : payload.id ?? payload.companyId;
+        const nextActif = action === 'suspend' ? false : action === 'reactivate' ? true : payload.actif;
+        const result = await setCompanyActiveStatus(session.claims, targetId, nextActif);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      const result = await createCompanyWithOwner(session.claims, payload);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('POST /api/companies failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service entreprises.' });
+    }
+  });
+
+  const handleUpdateCompany: express.RequestHandler = async (req, res) => {
+    if (!isTrustedCookieRequest(req.headers)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      return;
+    }
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
+    const payload = req.body as Record<string, unknown> | undefined;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
+      return;
+    }
+    const targetId = typeof req.query.id === 'string' ? req.query.id : payload.id ?? payload.companyId;
+    const action = String(payload.action || 'update').toLowerCase();
+    const nextActif = action === 'suspend' ? false : action === 'reactivate' ? true : payload.actif;
+    try {
+      const result = await setCompanyActiveStatus(session.claims, targetId, nextActif);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('PUT/PATCH /api/companies failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service entreprises.' });
+    }
+  };
+
+  app.put('/api/companies', handleUpdateCompany);
+  app.patch('/api/companies', handleUpdateCompany);
 
   app.get('/api/users', async (req, res) => {
     const session = await resolveActiveSession(req.headers);

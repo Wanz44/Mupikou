@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, ArrowRight, Bell, ShieldCheck, AlertTriangle, Globe, Eye, EyeOff, KeyRound, LogOut, Building2, Info } from 'lucide-react';
+import { Check, ArrowRight, Bell, ShieldCheck, AlertTriangle, Globe, Eye, EyeOff, KeyRound, LogOut, Info } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
 import { ASSETS } from '../../data/seedData';
 import { translateNotification, type AppLanguage } from '../../utils/i18n';
@@ -259,15 +259,8 @@ export function PricingPage({ mode: _mode }: { mode: 'column' | 'table' }) {
       <div className="flex flex-wrap gap-3">
         <button
           type="button"
-          onClick={() => navigate('/authentication/default/jwt/sign-up')}
-          className="px-5 py-2.5 rounded-xl bg-[var(--aurora-primary)] text-white text-xs font-semibold min-h-[40px]"
-        >
-          {tr('Create a company workspace', 'Créer une nouvelle entreprise', 'Crear nueva empresa', 'Neues Unternehmen erstellen')}
-        </button>
-        <button
-          type="button"
           onClick={() => navigate('/pages/landing/contact')}
-          className="px-5 py-2.5 rounded-xl border border-[var(--aurora-border)] text-xs font-semibold min-h-[40px]"
+          className="px-5 py-2.5 rounded-xl bg-[var(--aurora-primary)] text-white text-xs font-semibold min-h-[40px]"
         >
           {tr('Contact Wanzcorporation', 'Contacter Wanzcorporation', 'Contactar a Wanzcorporation', 'Wanzcorporation kontaktieren')}
         </button>
@@ -384,18 +377,15 @@ export function AuthPage({ mode }: { mode: string }) {
     tr,
     settings,
     loginCompany,
-    registerCompany,
     changePassword,
     logoutCompany,
     isAuthenticated,
     authUser,
   } = useAurora();
 
-  // Treat removed simulated 2FA route as login
-  const effectiveMode = mode === '2FA' ? 'login' : mode;
+  // Treat removed simulated 2FA and public sign-up routes as login
+  const effectiveMode = mode === '2FA' || mode === 'sign-up' ? 'login' : mode;
 
-  const [name, setName] = useState('');
-  const [companyName, setCompanyName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -408,6 +398,7 @@ export function AuthPage({ mode }: { mode: string }) {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -465,8 +456,6 @@ export function AuthPage({ mode }: { mode: string }) {
   const modeLabel =
     effectiveMode === 'login'
       ? tr('Sign in', 'Connexion', 'Iniciar sesión', 'Anmelden')
-      : effectiveMode === 'sign-up'
-      ? tr('Create Company Workspace', 'Créer une nouvelle entreprise', 'Crear nueva empresa', 'Neues Unternehmen erstellen')
       : effectiveMode === 'forgot-password'
       ? tr('Forgot Password', 'Mot de passe oublié', 'Recuperar contraseña', 'Passwort vergessen')
       : mustChange
@@ -482,40 +471,7 @@ export function AuthPage({ mode }: { mode: string }) {
 
     const nextFieldErrors: Record<string, string> = {};
 
-    if (effectiveMode === 'sign-up') {
-      if (name.trim().length < 2) {
-        nextFieldErrors.name = tr(
-          'Enter your full name (at least 2 characters).',
-          'Saisissez votre nom complet (au moins 2 caractères).',
-          'Ingresa tu nombre completo (mín. 2 caracteres).',
-          'Bitte Ihren vollständigen Namen eingeben (mind. 2 Zeichen).'
-        );
-      }
-      if (companyName.trim().length < 2) {
-        nextFieldErrors.companyName = tr(
-          'Enter your company name (at least 2 characters).',
-          'Saisissez le nom de l’entreprise (au moins 2 caractères).',
-          'Ingresa el nombre de la empresa (mín. 2 caracteres).',
-          'Bitte Firmennamen eingeben (mind. 2 Zeichen).'
-        );
-      }
-      if (!emailPattern.test(email.trim())) {
-        nextFieldErrors.email = tr(
-          'Enter a valid email address.',
-          'Saisissez une adresse e-mail valide.',
-          'Ingresa un correo electrónico válido.',
-          'Bitte eine gültige E-Mail-Adresse eingeben.'
-        );
-      }
-      if (password.length < 8) {
-        nextFieldErrors.password = tr(
-          'Password must be at least 8 characters.',
-          'Le mot de passe doit contenir au moins 8 caractères.',
-          'La contraseña debe tener al menos 8 caracteres.',
-          'Das Passwort muss mindestens 8 Zeichen lang sein.'
-        );
-      }
-    } else if (effectiveMode === 'set-password') {
+    if (effectiveMode === 'set-password') {
       if (!isAuthenticated) {
         const msg = tr('Please sign in first to update your password.', 'Veuillez d’abord vous connecter pour modifier votre mot de passe.', 'Inicia sesión primero.', 'Bitte zuerst anmelden.');
         setErrorMsg(msg);
@@ -588,44 +544,6 @@ export function AuthPage({ mode }: { mode: string }) {
     setSubmitting(true);
     let toastId = '';
     try {
-      if (effectiveMode === 'sign-up') {
-        toastId = showToast(
-          tr('Creating company workspace...', 'Création de l’espace entreprise en cours...', 'Creando espacio de empresa...', 'Arbeitsbereich wird erstellt...'),
-          'loading'
-        );
-        const res = await registerCompany({
-          name: name.trim(),
-          companyName: companyName.trim(),
-          email: email.trim(),
-          password,
-        });
-        if (!res.ok) {
-          const safeErr = formatUserErrorMessage(
-            res.error || tr('Unable to create account.', 'Impossible de créer le compte.', 'No se pudo crear la cuenta.', 'Konto konnte nicht erstellt werden.'),
-            settings.language
-          );
-          if (res.status === 409) {
-            setFieldErrors({ email: safeErr });
-          } else {
-            setErrorMsg(safeErr);
-          }
-          showToast(safeErr, 'error', { id: toastId });
-          return;
-        }
-        showToast(
-          tr(
-            `Workspace created for ${companyName.trim()}.`,
-            `Espace entreprise créé pour ${companyName.trim()}.`,
-            `Espacio creado para ${companyName.trim()}.`,
-            `Arbeitsbereich für ${companyName.trim()} erstellt.`
-          ),
-          'success',
-          { id: toastId }
-        );
-        navigateToFirstAllowedPage(res.user?.permissions);
-        return;
-      }
-
       if (effectiveMode === 'set-password') {
         toastId = showToast(
           tr('Updating password...', 'Mise à jour du mot de passe en cours...', 'Actualizando contraseña...', 'Passwort wird aktualisiert...'),
@@ -676,7 +594,11 @@ export function AuthPage({ mode }: { mode: string }) {
           res.error || tr('Invalid email or password.', 'E-mail ou mot de passe incorrect.', 'Correo o contraseña incorrectos.', 'Ungültige E-Mail oder Passwort.'),
           settings.language
         );
-        if (res.code === 'ACCOUNT_LOCKED' || res.code === 'ACCOUNT_DISABLED') {
+        if (
+          res.code === 'ACCOUNT_LOCKED' ||
+          res.code === 'ACCOUNT_DISABLED' ||
+          res.code === 'COMPANY_SUSPENDED'
+        ) {
           setErrorMsg(safeErr);
         } else {
           setFieldErrors({ password: safeErr });
@@ -764,9 +686,7 @@ export function AuthPage({ mode }: { mode: string }) {
           </div>
           <h1 className="text-xl font-bold pt-2">{modeLabel}</h1>
           <p className="text-xs sm:text-sm text-slate-500">
-            {effectiveMode === 'sign-up'
-              ? tr('Create an isolated workspace for your company.', 'Créez un espace isolé pour votre entreprise.', 'Crea un espacio aislado para tu empresa.', 'Erstellen Sie einen isolierten Bereich für Ihr Unternehmen.')
-              : effectiveMode === 'set-password'
+            {effectiveMode === 'set-password'
               ? tr(
                   'Enter your current password and choose a new password.',
                   'Saisissez votre ancien mot de passe puis le nouveau deux fois.',
@@ -806,66 +726,7 @@ export function AuthPage({ mode }: { mode: string }) {
         )}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          {effectiveMode === 'sign-up' && (
-            <>
-              <div>
-                <label htmlFor="auth-name" className="block text-xs font-semibold mb-1.5">
-                  {tr('Full Name', 'Nom complet', 'Nombre completo', 'Vollständiger Name')}
-                </label>
-                <input
-                  id="auth-name"
-                  name="name"
-                  type="text"
-                  autoComplete="name"
-                  value={name}
-                  aria-invalid={Boolean(fieldErrors.name)}
-                  aria-describedby={fieldErrors.name ? 'auth-name-error' : undefined}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    clearFieldError('name');
-                  }}
-                  placeholder="ex. Kofi Mensah"
-                  className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-lg border bg-transparent text-base sm:text-sm outline-none focus:ring-2 focus:ring-[var(--aurora-primary)]/30 ${
-                    fieldErrors.name ? 'border-rose-400 dark:border-rose-600' : 'border-[var(--aurora-border)]'
-                  }`}
-                />
-                {fieldErrors.name && (
-                  <p id="auth-name-error" role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400 font-medium">
-                    {fieldErrors.name}
-                  </p>
-                )}
-              </div>
-              <div>
-                <label htmlFor="auth-company" className="block text-xs font-semibold mb-1.5">
-                  {tr('Company Name', 'Nom de l’entreprise', 'Nombre de la empresa', 'Firmenname')}
-                </label>
-                <input
-                  id="auth-company"
-                  name="organization"
-                  type="text"
-                  autoComplete="organization"
-                  value={companyName}
-                  aria-invalid={Boolean(fieldErrors.companyName)}
-                  aria-describedby={fieldErrors.companyName ? 'auth-company-error' : undefined}
-                  onChange={(e) => {
-                    setCompanyName(e.target.value);
-                    clearFieldError('companyName');
-                  }}
-                  placeholder="ex. Wanzcorporation SARL"
-                  className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-lg border bg-transparent text-base sm:text-sm outline-none focus:ring-2 focus:ring-[var(--aurora-primary)]/30 ${
-                    fieldErrors.companyName ? 'border-rose-400 dark:border-rose-600' : 'border-[var(--aurora-border)]'
-                  }`}
-                />
-                {fieldErrors.companyName && (
-                  <p id="auth-company-error" role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400 font-medium">
-                    {fieldErrors.companyName}
-                  </p>
-                )}
-              </div>
-            </>
-          )}
-
-          {(effectiveMode === 'login' || effectiveMode === 'sign-up') && (
+          {effectiveMode === 'login' && (
             <>
               <div>
                 <label htmlFor="auth-email" className="block text-xs font-semibold mb-1.5">
@@ -899,16 +760,14 @@ export function AuthPage({ mode }: { mode: string }) {
 
               <div>
                 <label htmlFor="auth-password" className="block text-xs font-semibold mb-1.5">
-                  {effectiveMode === 'sign-up'
-                    ? tr('Password (min. 8 characters)', 'Mot de passe (min. 8 caractères)', 'Contraseña (mín. 8 caracteres)', 'Passwort (min. 8 Zeichen)')
-                    : tr('Password', 'Mot de passe', 'Contraseña', 'Passwort')}
+                  {tr('Password', 'Mot de passe', 'Contraseña', 'Passwort')}
                 </label>
                 <div className="relative">
                   <input
                     id="auth-password"
                     name="password"
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete={effectiveMode === 'sign-up' ? 'new-password' : 'current-password'}
+                    autoComplete="current-password"
                     value={password}
                     aria-invalid={Boolean(fieldErrors.password)}
                     aria-describedby={fieldErrors.password ? 'auth-password-error' : undefined}
@@ -1078,61 +937,53 @@ export function AuthPage({ mode }: { mode: string }) {
           >
             {submitting
               ? tr('Please wait...', 'Validation en cours...', 'Validando...', 'Bitte warten...')
-              : effectiveMode === 'sign-up'
-              ? tr('Create new company', 'Créer la nouvelle entreprise', 'Crear nueva empresa', 'Neues Unternehmen erstellen')
               : effectiveMode === 'set-password'
               ? tr('Save new password', 'Enregistrer le nouveau mot de passe', 'Guardar nueva contraseña', 'Neues Passwort speichern')
               : tr('Sign in', 'Se connecter', 'Iniciar sesión', 'Anmelden')}
           </button>
         </form>
 
-        {effectiveMode === 'login' && (
-          <div className="pt-4 border-t border-[var(--aurora-border)] space-y-2.5">
-            <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400 text-center">
-              {tr('New company?', 'Nouvelle entreprise ?', '¿Nueva empresa?', 'Neues Unternehmen?')}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                resetErrors();
-                navigate('/authentication/default/jwt/sign-up');
-              }}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 transition-colors"
-            >
-              <Building2 className="w-4 h-4 text-[var(--aurora-primary)]" />
-              {tr('Create a new company', 'Créer une nouvelle entreprise', 'Crear una nueva empresa', 'Neues Unternehmen erstellen')}
-            </button>
-          </div>
-        )}
-
-        {effectiveMode === 'sign-up' && (
-          <div className="pt-3 border-t border-[var(--aurora-border)] text-center">
-            <button
-              type="button"
-              onClick={() => {
-                resetErrors();
-                navigate('/authentication/default/jwt/login');
-              }}
-              className="text-xs font-semibold text-[var(--aurora-primary)] hover:underline min-h-[36px]"
-            >
-              {tr('Already have an account? Sign in', 'Déjà inscrit ? Se connecter', '¿Ya tienes cuenta? Inicia sesión', 'Bereits ein Konto? Anmelden')}
-            </button>
-          </div>
-        )}
-
         {effectiveMode === 'set-password' && (
           <div className="pt-3 border-t border-[var(--aurora-border)] flex items-center justify-between gap-2 text-xs">
             {mustChange ? (
               <button
                 type="button"
-                onClick={() => {
-                  logoutCompany();
-                  navigate('/authentication/default/jwt/login');
+                disabled={loggingOut}
+                onClick={async () => {
+                  if (loggingOut) return;
+                  setLoggingOut(true);
+                  try {
+                    const res = await logoutCompany();
+                    if (res.ok) {
+                      showToast(
+                        tr(
+                          'Signed out successfully.',
+                          'Déconnexion réussie',
+                          'Sesión cerrada correctamente.',
+                          'Erfolgreich abgemeldet.'
+                        ),
+                        'success'
+                      );
+                    } else {
+                      showToast(
+                        res.error ||
+                          tr(
+                            'Unable to close your session on the server. Please try again.',
+                            'Impossible de fermer la session côté serveur. Veuillez réessayer.'
+                          ),
+                        'error'
+                      );
+                    }
+                  } finally {
+                    setLoggingOut(false);
+                  }
                 }}
-                className="inline-flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400 hover:underline min-h-[36px]"
+                className="inline-flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400 hover:underline min-h-[36px] disabled:opacity-50"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                {tr('Sign out', 'Se déconnecter', 'Cerrar sesión', 'Abmelden')}
+                {loggingOut
+                  ? tr('Signing out...', 'Déconnexion...', 'Cerrando sesión...', 'Abmelden...')
+                  : tr('Sign out', 'Se déconnecter', 'Cerrar sesión', 'Abmelden')}
               </button>
             ) : (
               <button
