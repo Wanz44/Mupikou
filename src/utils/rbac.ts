@@ -182,6 +182,26 @@ export const ERP_PERMISSIONS: ErpPermission[] = [
 ];
 
 export const ALL_PERMISSION_IDS = ERP_PERMISSIONS.map((p) => p.id);
+export const VALID_PERMISSION_ID_SET = new Set<string>(ALL_PERMISSION_IDS);
+
+export function isValidPermissionId(raw: unknown): raw is string {
+  return typeof raw === 'string' && VALID_PERMISSION_ID_SET.has(raw);
+}
+
+/**
+ * Single unified permission check used across APIs, sidebar navigation, and UI buttons.
+ * An empty permission set always returns false (no fallback to defaults).
+ */
+export function hasPermissionId(
+  permissionIds: readonly string[] | ReadonlySet<string> | null | undefined,
+  permissionId: string
+): boolean {
+  if (!permissionIds || !permissionId) return false;
+  if (permissionIds instanceof Set) {
+    return permissionIds.has(permissionId);
+  }
+  return Array.isArray(permissionIds) && permissionIds.includes(permissionId);
+}
 
 export const INITIAL_ERP_ROLES: ErpRole[] = [
   {
@@ -546,7 +566,7 @@ export function hasPermission(
   module: ErpModule
 ): boolean {
   if (!role) return false;
-  return role.permissionIds.includes(`${module}:${action}`);
+  return hasPermissionId(role.permissionIds, `${module}:${action}`);
 }
 
 export function canReadModule(

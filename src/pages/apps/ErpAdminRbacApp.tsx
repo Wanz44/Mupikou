@@ -12,13 +12,17 @@ import {
   Lock,
   Power,
   X,
+  Save,
+  CheckSquare,
+  Square,
+  RotateCcw,
 } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
 import { Can } from '../../components/auth/Can';
 import {
   ERP_MODULES_META,
   ERP_PERMISSIONS,
-  INITIAL_ERP_ROLES,
+  hasPermissionId,
   type ErpModule,
 } from '../../utils/rbac';
 import {
@@ -27,12 +31,20 @@ import {
   updateCompanyUser,
   type CompanyUserItem,
 } from '../../utils/usersApi';
+import {
+  createCompanyRoleApi,
+  deleteCompanyRoleApi,
+  fetchCompanyRoles,
+  updateCompanyRoleApi,
+  type CompanyRoleItem,
+} from '../../utils/rolesApi';
 
-function AdminUsersNeonPanel() {
+function AdminUsersNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) => void }) {
   const { authUser, getAuthToken, logoutCompany, showToast } = useAurora();
   const canManage = authUser?.role === 'owner' || authUser?.rbacRoleId === 'role_admin';
 
   const [users, setUsers] = useState<CompanyUserItem[]>([]);
+  const [companyRoles, setCompanyRoles] = useState<CompanyRoleItem[]>([]);
   const [dbConfigured, setDbConfigured] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -50,29 +62,49 @@ function AdminUsersNeonPanel() {
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetSaving, setResetSaving] = useState(false);
 
-  const loadUsers = useCallback(async () => {
+  const loadData = useCallback(async () => {
     if (!canManage) {
       setLoading(false);
       setUsers([]);
+      setCompanyRoles([]);
       return;
     }
     setLoading(true);
     setError(null);
-    const res = await fetchCompanyUsers(getAuthToken(), logoutCompany);
-    if (!res.ok) {
-      setError(res.error.message);
+    const token = getAuthToken();
+    const [usersRes, rolesRes] = await Promise.all([
+      fetchCompanyUsers(token, logoutCompany),
+      fetchCompanyRoles(token, logoutCompany),
+    ]);
+    if (!usersRes.ok) {
+      setError(usersRes.error.message);
       setUsers([]);
       setLoading(false);
       return;
     }
-    setUsers(res.data.items);
-    setDbConfigured(res.data.databaseConfigured);
+    setUsers(usersRes.data.items);
+    setDbConfigured(usersRes.data.databaseConfigured);
+    if (rolesRes.ok) {
+      setCompanyRoles(rolesRes.data.items);
+      onRolesCount?.(rolesRes.data.items.length);
+      if (
+        rolesRes.data.items.length > 0 &&
+        !rolesRes.data.items.some((r) => r.id === rbacRoleId)
+      ) {
+        const preferred =
+          rolesRes.data.items.find((r) => r.id === 'role_sales') || rolesRes.data.items[0];
+        setRbacRoleId(preferred.id);
+      }
+    } else {
+      setError(rolesRes.error.message);
+    }
     setLoading(false);
-  }, [canManage, getAuthToken, logoutCompany]);
+  }, [canManage, getAuthToken, logoutCompany, onRolesCount, rbacRoleId]);
 
   useEffect(() => {
-    void loadUsers();
-  }, [loadUsers]);
+    void loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManage]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,7 +133,7 @@ function AdminUsersNeonPanel() {
     setEmail('');
     setPassword('');
     showToast(`Utilisateur ${res.data.item.name} créé avec succès.`);
-    await loadUsers();
+    await loadData();
   };
 
   const handleRoleChange = async (user: CompanyUserItem, nextRoleId: string) => {
@@ -191,7 +223,7 @@ function AdminUsersNeonPanel() {
             Comptes utilisateurs de l’entreprise
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            {users.length} compte(s) · {activeCount} actif(s)
+            {users.length} compte(s) · {activeCount} actif(s) · {companyRoles.length} rôle(s) disponible(s)
             {dbConfigured === false
               ? ' · Mode aperçu mémoire (DATABASE_URL non configuré)'
               : dbConfigured === true
@@ -201,7 +233,7 @@ function AdminUsersNeonPanel() {
         </div>
         <button
           type="button"
-          onClick={() => void loadUsers()}
+          onClick={() => void loadData()}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
         >
           <RefreshCw className="w-3.5 h-3.5" /> Actualiser
@@ -254,11 +286,12 @@ function AdminUsersNeonPanel() {
               <select
                 value={rbacRoleId}
                 onChange={(e) => setRbacRoleId(e.target.value)}
+                disabled={companyRoles.length === 0}
                 className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)]"
               >
-                {INITIAL_ERP_ROLES.map((r) => (
+                {companyRoles.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {r.name}
+                    {r.name}{r.isSystem ? '' : ' (personnalisé)'}
                   </option>
                 ))}
               </select>
@@ -279,7 +312,7 @@ function AdminUsersNeonPanel() {
             <div className="md:col-span-2">
               <button
                 type="submit"
-                disabled={creating}
+                disabled={creating || companyRoles.length === 0}
                 className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white font-semibold disabled:opacity-60"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -301,7 +334,7 @@ function AdminUsersNeonPanel() {
           </div>
           <button
             type="button"
-            onClick={() => void loadUsers()}
+            onClick={() => void loadData()}
             className="px-3 py-1 rounded-lg border border-rose-300 dark:border-rose-700 font-semibold"
           >
             Réessayer
@@ -334,7 +367,7 @@ function AdminUsersNeonPanel() {
               {users.map((u) => {
                 const isOwner = u.role === 'owner';
                 const isSelf = u.id === authUser?.id;
-                const roleMeta = INITIAL_ERP_ROLES.find((r) => r.id === u.rbacRoleId);
+                const roleMeta = companyRoles.find((r) => r.id === u.rbacRoleId);
                 const busy = busyUserId === u.id;
                 return (
                   <tr key={u.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
@@ -364,14 +397,17 @@ function AdminUsersNeonPanel() {
                         >
                           <select
                             aria-label={`Rôle pour ${u.name}`}
-                            disabled={busy}
+                            disabled={busy || companyRoles.length === 0}
                             value={u.rbacRoleId}
                             onChange={(e) => void handleRoleChange(u, e.target.value)}
                             className="px-2.5 py-1 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-medium disabled:opacity-60"
                           >
-                            {INITIAL_ERP_ROLES.map((r) => (
+                            {!roleMeta && (
+                              <option value={u.rbacRoleId}>{u.rbacRoleId}</option>
+                            )}
+                            {companyRoles.map((r) => (
                               <option key={r.id} value={r.id}>
-                                {r.name}
+                                {r.name}{r.isSystem ? '' : ' (personnalisé)'}
                               </option>
                             ))}
                           </select>
@@ -499,38 +535,487 @@ function AdminUsersNeonPanel() {
   );
 }
 
+function AdminRolesNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) => void }) {
+  const { authUser, activeRole, getAuthToken, logoutCompany, refreshSession, showToast, tr } = useAurora();
+  const canManage = authUser?.role === 'owner' || authUser?.rbacRoleId === 'role_admin';
+
+  const [roles, setRoles] = useState<CompanyRoleItem[]>([]);
+  const [dbConfigured, setDbConfigured] = useState<boolean | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [selectedRoleId, setSelectedRoleId] = useState<string>('');
+  const [draftPermissionIds, setDraftPermissionIds] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const [roleName, setRoleName] = useState('');
+  const [roleDesc, setRoleDesc] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  const loadRoles = useCallback(async (preferredId?: string) => {
+    if (!canManage) {
+      setLoading(false);
+      setRoles([]);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    const res = await fetchCompanyRoles(getAuthToken(), logoutCompany);
+    if (!res.ok) {
+      setError(res.error.message);
+      setRoles([]);
+      setLoading(false);
+      return;
+    }
+    const items = res.data.items;
+    setRoles(items);
+    onRolesCount?.(items.length);
+    setDbConfigured(res.data.databaseConfigured);
+    const nextSelected =
+      (preferredId && items.find((r) => r.id === preferredId)) ||
+      items.find((r) => r.id === selectedRoleId) ||
+      items[0];
+    if (nextSelected) {
+      setSelectedRoleId(nextSelected.id);
+      setDraftPermissionIds([...nextSelected.permissionIds]);
+    } else {
+      setSelectedRoleId('');
+      setDraftPermissionIds([]);
+    }
+    setLoading(false);
+  }, [canManage, getAuthToken, logoutCompany, onRolesCount, selectedRoleId]);
+
+  useEffect(() => {
+    void loadRoles();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManage]);
+
+  const selectedRole = useMemo(
+    () => roles.find((r) => r.id === selectedRoleId) || null,
+    [roles, selectedRoleId]
+  );
+
+  const selectRole = (role: CompanyRoleItem) => {
+    setSelectedRoleId(role.id);
+    setDraftPermissionIds([...role.permissionIds]);
+    setError(null);
+  };
+
+  const isDirty = useMemo(() => {
+    if (!selectedRole) return false;
+    const saved = new Set(selectedRole.permissionIds);
+    const draft = new Set(draftPermissionIds);
+    if (saved.size !== draft.size) return true;
+    for (const id of draft) {
+      if (!saved.has(id)) return true;
+    }
+    return false;
+  }, [selectedRole, draftPermissionIds]);
+
+  const handleToggleDraftPermission = (permId: string) => {
+    if (!selectedRole || selectedRole.isLocked) return;
+    if (!draftPermissionIds.includes(permId) && !hasPermissionId(activeRole.permissionIds, permId)) {
+      return;
+    }
+    setDraftPermissionIds((prev) =>
+      prev.includes(permId) ? prev.filter((id) => id !== permId) : [...prev, permId]
+    );
+  };
+
+  const handleSelectAll = () => {
+    if (!selectedRole || selectedRole.isLocked) return;
+    const grantable = ERP_PERMISSIONS.map((p) => p.id).filter((id) =>
+      hasPermissionId(activeRole.permissionIds, id)
+    );
+    setDraftPermissionIds(grantable);
+  };
+
+  const handleClearAll = () => {
+    if (!selectedRole || selectedRole.isLocked) return;
+    setDraftPermissionIds([]);
+  };
+
+  const handleSavePermissions = async () => {
+    if (!selectedRole || selectedRole.isLocked) return;
+    setSaving(true);
+    setError(null);
+    const res = await updateCompanyRoleApi(
+      getAuthToken(),
+      selectedRole.id,
+      { permissionIds: draftPermissionIds },
+      logoutCompany
+    );
+    setSaving(false);
+    if (!res.ok) {
+      setError(res.error.message);
+      return;
+    }
+    const updated = res.data.item;
+    setRoles((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    setDraftPermissionIds([...updated.permissionIds]);
+    showToast(
+      `Permissions de « ${updated.name} » enregistrées (${updated.permissionIds.length}/${ERP_PERMISSIONS.length}).`
+    );
+    await refreshSession();
+  };
+
+  const handleCreateRole = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreateError(null);
+    const trimmed = roleName.trim();
+    if (trimmed.length < 2) {
+      setCreateError('Le nom du rôle doit contenir au moins 2 caractères.');
+      return;
+    }
+    setCreating(true);
+    const res = await createCompanyRoleApi(
+      getAuthToken(),
+      {
+        name: trimmed,
+        description: roleDesc.trim(),
+        permissionIds: [],
+      },
+      logoutCompany
+    );
+    setCreating(false);
+    if (!res.ok) {
+      setCreateError(res.error.message);
+      return;
+    }
+    setRoleName('');
+    setRoleDesc('');
+    showToast(`Rôle « ${res.data.item.name} » créé. Cochez ses permissions puis enregistrez.`);
+    await loadRoles(res.data.item.id);
+  };
+
+  const handleDeleteRole = async () => {
+    if (!selectedRole || selectedRole.isSystem || selectedRole.isLocked) return;
+    setDeleting(true);
+    setError(null);
+    const res = await deleteCompanyRoleApi(getAuthToken(), selectedRole.id, logoutCompany);
+    setDeleting(false);
+    if (!res.ok) {
+      setError(res.error.message);
+      return;
+    }
+    showToast(`Rôle « ${selectedRole.name} » supprimé.`);
+    await loadRoles('role_admin');
+  };
+
+  if (!canManage) {
+    return (
+      <div
+        role="alert"
+        className="p-6 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2"
+      >
+        <AlertTriangle className="w-4 h-4 shrink-0" />
+        <span>Accès refusé : la gestion des rôles et permissions est réservée au propriétaire ou au rôle Administrateur.</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+            Rôles & Permissions personnalisables
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {roles.length} rôle(s) · {ERP_PERMISSIONS.length} permissions réparties sur {ERP_MODULES_META.length} modules
+            {dbConfigured === false
+              ? ' · Mode aperçu mémoire (DATABASE_URL non configuré)'
+              : dbConfigured === true
+                ? ' · Source unique : Neon PostgreSQL (mupikou_roles & mupikou_role_permissions)'
+                : ''}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadRoles()}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+        >
+          <RefreshCw className="w-3.5 h-3.5" /> Actualiser
+        </button>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-800 text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3 text-xs"
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadRoles()}
+            className="px-3 py-1 rounded-lg border border-rose-300 dark:border-rose-700 font-semibold"
+          >
+            Réessayer
+          </button>
+        </div>
+      )}
+
+      <form
+        onSubmit={handleCreateRole}
+        className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] space-y-3"
+      >
+        <div className="text-xs font-bold text-slate-900 dark:text-white">
+          Créer un rôle personnalisé
+        </div>
+        {createError && (
+          <div
+            role="alert"
+            className="p-3 rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>{createError}</span>
+          </div>
+        )}
+        <div className="flex flex-wrap items-end gap-3 text-xs">
+          <div className="min-w-[200px]">
+            <label className="block font-semibold mb-1">Nom du rôle *</label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              value={roleName}
+              onChange={(e) => setRoleName(e.target.value)}
+              placeholder="ex. Contrôleur Qualité"
+              className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)]"
+            />
+          </div>
+          <div className="flex-1 min-w-[220px]">
+            <label className="block font-semibold mb-1">Description</label>
+            <input
+              type="text"
+              value={roleDesc}
+              onChange={(e) => setRoleDesc(e.target.value)}
+              placeholder="Périmètre de responsabilité..."
+              className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)]"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={creating}
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white font-semibold disabled:opacity-60"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {creating ? 'Création...' : 'Créer le rôle'}
+          </button>
+        </div>
+      </form>
+
+      {loading ? (
+        <div className="py-12 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
+          <div className="w-6 h-6 rounded-full border-2 border-[var(--aurora-border)] border-t-[var(--aurora-primary)] animate-spin" />
+          <span>Chargement des rôles et permissions...</span>
+        </div>
+      ) : roles.length === 0 ? (
+        <div className="py-10 px-6 rounded-xl border border-dashed border-[var(--aurora-border)] text-center text-xs text-slate-500">
+          Aucun rôle disponible pour votre entreprise.
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {/* Role selector */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              {roles.map((r) => {
+                const isSel = selectedRole?.id === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => selectRole(r)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                      isSel
+                        ? 'bg-[var(--aurora-primary)] border-[var(--aurora-primary)] text-white'
+                        : 'border-[var(--aurora-border)] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {r.isLocked && <Lock className="w-3 h-3" />}
+                    <span>{r.name}</span>
+                    <span className={isSel ? 'text-white/80' : 'text-slate-400'}>
+                      ({r.permissionIds.length}/{ERP_PERMISSIONS.length})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {selectedRole && !selectedRole.isSystem && !selectedRole.isLocked && (
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleDeleteRole()}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-xs font-semibold hover:bg-rose-50 dark:hover:bg-rose-900/20 disabled:opacity-60"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {deleting ? 'Suppression...' : 'Supprimer ce rôle'}
+              </button>
+            )}
+          </div>
+
+          {selectedRole && (
+            <div className="border border-[var(--aurora-border)] rounded-xl overflow-hidden">
+              <div className="px-4 py-3 bg-[var(--aurora-surface-subtle)] border-b border-[var(--aurora-border)] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                    <span>{selectedRole.name}</span>
+                    {selectedRole.isLocked ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        <Lock className="w-3 h-3" /> Verrouillé (non modifiable)
+                      </span>
+                    ) : selectedRole.savedInDb ? (
+                      <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                        Personnalisé en base
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-medium text-slate-500">
+                        Préréglage initial
+                      </span>
+                    )}
+                  </div>
+                  {selectedRole.description && (
+                    <div className="text-xs text-slate-500 mt-0.5">{selectedRole.description}</div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-semibold tabular-nums text-[var(--aurora-primary)] mr-1">
+                    {draftPermissionIds.length} / {ERP_PERMISSIONS.length} cochée(s)
+                  </span>
+                  {!selectedRole.isLocked && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleSelectAll}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--aurora-border)] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <CheckSquare className="w-3.5 h-3.5" /> Tout cocher
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearAll}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--aurora-border)] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <Square className="w-3.5 h-3.5" /> Tout décocher
+                      </button>
+                      {isDirty && (
+                        <button
+                          type="button"
+                          onClick={() => setDraftPermissionIds([...selectedRole.permissionIds])}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--aurora-border)] font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" /> Annuler
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={saving || !isDirty}
+                        onClick={() => void handleSavePermissions()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white font-semibold disabled:opacity-50"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {saving ? 'Enregistrement...' : 'Enregistrer les permissions'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {!selectedRole.isLocked && draftPermissionIds.length === 0 && (
+                <div className="px-4 py-2.5 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>
+                    Aucune permission sélectionnée : si vous enregistrez ce rôle, il n’aura aucun accès (ni menu, ni pages, ni API).
+                  </span>
+                </div>
+              )}
+
+              {!selectedRole.isLocked && isDirty && (
+                <div className="px-4 py-2 bg-sky-50 dark:bg-sky-900/20 border-b border-sky-200 dark:border-sky-800 text-xs text-sky-800 dark:text-sky-300">
+                  Modifications non enregistrées. Cliquez sur « Enregistrer les permissions » pour remplacer atomiquement les droits du rôle.
+                </div>
+              )}
+
+              <div className="divide-y divide-[var(--aurora-border)]">
+                {ERP_MODULES_META.map((mod) => {
+                  const modPerms = ERP_PERMISSIONS.filter((p) => p.module === mod.id);
+                  const checkedCount = modPerms.filter((p) => draftPermissionIds.includes(p.id)).length;
+                  return (
+                    <div key={mod.id} className="p-4 flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+                      <div className="min-w-[230px]">
+                        <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                          <span>{tr(mod.labelEn, mod.labelFr)}</span>
+                          <span className="text-[11px] font-normal text-slate-500 tabular-nums">
+                            {checkedCount}/{modPerms.length}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono-num text-slate-500 mt-0.5">
+                          {mod.id} · {mod.tier === 'core' ? 'Cœur' : 'Extension ERP'}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2 flex-1 lg:justify-end">
+                        {modPerms.map((perm) => {
+                          const checked = draftPermissionIds.includes(perm.id);
+                          const callerHolds = hasPermissionId(activeRole.permissionIds, perm.id);
+                          const disabled = selectedRole.isLocked || (!checked && !callerHolds);
+                          return (
+                            <label
+                              key={perm.id}
+                              title={tr(perm.descriptionEn, perm.descriptionFr)}
+                              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs select-none transition-colors ${
+                                checked
+                                  ? 'bg-[var(--aurora-primary-soft)] border-[var(--aurora-primary)] text-[var(--aurora-primary)] font-semibold'
+                                  : 'border-[var(--aurora-border)] text-slate-600 dark:text-slate-300'
+                              } ${disabled ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50'}`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                disabled={disabled}
+                                onChange={() => handleToggleDraftPermission(perm.id)}
+                                className="rounded border-slate-300"
+                              />
+                              <span className="font-mono-num">{perm.action}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
   const {
-    roles,
     employees,
     activeEmployee,
     activeRole,
-    createRole,
-    toggleRolePermission,
-    deleteCustomRole,
     auditLogs,
     navigate,
-    showToast,
     tr,
-    can,
   } = useAurora();
 
   const activeTab = subRoute || 'rbac';
-
-  // New role state
-  const [roleName, setRoleName] = useState('');
-  const [roleDesc, setRoleDesc] = useState('');
-  const [selectedRoleId, setSelectedRoleId] = useState(roles[0]?.id || 'role_admin');
+  const [rolesCount, setRolesCount] = useState<number | null>(null);
 
   // Audit log filter
   const [logSearch, setLogSearch] = useState('');
   const [logModule, setLogModule] = useState<'all' | ErpModule>('all');
 
   const corePermCount = useMemo(() => ERP_PERMISSIONS.filter((p) => p.tier === 'core').length, []);
-  const selectedRole = useMemo(
-    () => roles.find((r) => r.id === selectedRoleId) || roles[0],
-    [roles, selectedRoleId]
-  );
 
   const filteredLogs = useMemo(() => {
     const q = logSearch.trim().toLowerCase();
@@ -544,22 +1029,6 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
       return mMod && mQ;
     });
   }, [auditLogs, logModule, logSearch]);
-
-  const handleCreateRole = (e: React.FormEvent) => {
-    e.preventDefault();
-    const created = createRole({
-      name: roleName,
-      descriptionEn: roleDesc,
-      descriptionFr: roleDesc,
-      permissionIds: ['dashboard:read', 'products:read', 'sales:read'],
-    });
-    if (created) {
-      setRoleName('');
-      setRoleDesc('');
-      setSelectedRoleId(created.id);
-      showToast(tr(`Role "${created.name}" created`, `Rôle « ${created.name} » créé`, `Rol creado`, `Rolle erstellt`));
-    }
-  };
 
   const tabBar = (
     <div className="px-6 py-3 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex flex-wrap items-center gap-2">
@@ -599,7 +1068,7 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
             </h1>
             <p className="text-xs text-slate-500 mt-1">
               {tr(
-                `3-tier security model (Users → Roles → Permissions) · ${corePermCount} core storefront/ERP permissions + Manufacturing, Finance & HR extensions (${ERP_PERMISSIONS.length} total)`,
+                `3-tier security model (Users → Roles → Permissions) · ${corePermCount} core permissions + extensions (${ERP_PERMISSIONS.length} total)`,
                 `Modèle à 3 niveaux (Utilisateurs → Rôles → Permissions) · ${corePermCount} permissions cœur + extensions Production, Finance & RH (${ERP_PERMISSIONS.length} au total)`,
                 `Modelo de 3 niveles · ${ERP_PERMISSIONS.length} permisos granulares`,
                 `3-stufiges RBAC-Modell · ${ERP_PERMISSIONS.length} Berechtigungen`
@@ -614,7 +1083,7 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
           </div>
         </div>
 
-        {/* Summary Strip (clean unboxed metrics, no pill clutter) */}
+        {/* Summary Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex items-start justify-between">
             <div>
@@ -629,7 +1098,7 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
           <div className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex items-start justify-between">
             <div>
               <div className="text-xs text-slate-500">{tr('Configured Roles', 'Rôles métier', 'Roles configurados', 'Rollen')}</div>
-              <div className="text-2xl font-bold tabular-nums mt-1">{roles.length}</div>
+              <div className="text-2xl font-bold tabular-nums mt-1">{rolesCount ?? '—'}</div>
               <div className="text-xs text-slate-500 mt-1">
                 {ERP_MODULES_META.length} {tr('ERP modules governed', 'modules ERP protégés', 'módulos ERP', 'ERP-Module')}
               </div>
@@ -647,7 +1116,7 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
         </div>
 
         {activeTab === 'users' ? (
-          <AdminUsersNeonPanel />
+          <AdminUsersNeonPanel onRolesCount={setRolesCount} />
         ) : activeTab === 'audit-logs' ? (
           <Can
             I="read_logs"
@@ -712,140 +1181,7 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
             </div>
           </Can>
         ) : (
-          <div className="space-y-6">
-            {/* Role selector & New Custom Role */}
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex flex-wrap gap-2">
-                {roles.map((r) => {
-                  const isSel = selectedRole?.id === r.id;
-                  return (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => setSelectedRoleId(r.id)}
-                      className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
-                        isSel
-                          ? 'bg-[var(--aurora-primary)] border-[var(--aurora-primary)] text-white'
-                          : 'border-[var(--aurora-border)] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {r.name} ({r.permissionIds.length})
-                    </button>
-                  );
-                })}
-              </div>
-              {selectedRole && !selectedRole.isSystem && (
-                <Can I="delete" a="admin">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      deleteCustomRole(selectedRole.id);
-                      setSelectedRoleId('role_admin');
-                      showToast(tr('Custom role deleted', 'Rôle personnalisé supprimé', 'Rol eliminado', 'Rolle gelöscht'));
-                    }}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 text-xs font-semibold"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> {tr('Delete Role', 'Supprimer ce rôle', 'Eliminar rol', 'Rolle löschen')}
-                  </button>
-                </Can>
-              )}
-            </div>
-
-            <Can I="create" a="admin">
-              <form
-                onSubmit={handleCreateRole}
-                className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex flex-wrap items-end gap-3"
-              >
-                <div className="min-w-[180px]">
-                  <label className="block text-xs font-semibold mb-1">{tr('New Custom Role', 'Créer un rôle personnalisé', 'Nuevo rol', 'Neue Rolle')}</label>
-                  <input
-                    type="text"
-                    required
-                    value={roleName}
-                    onChange={(e) => setRoleName(e.target.value)}
-                    placeholder={tr('e.g. Quality Inspector', 'ex. Contrôleur Qualité', 'ej. Inspector Calidad', 'z. B. Qualitätsprüfer')}
-                    className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-                  />
-                </div>
-                <div className="flex-1 min-w-[220px]">
-                  <label className="block text-xs font-semibold mb-1">{tr('Description', 'Description du périmètre', 'Descripción', 'Beschreibung')}</label>
-                  <input
-                    type="text"
-                    value={roleDesc}
-                    onChange={(e) => setRoleDesc(e.target.value)}
-                    placeholder={tr('Role scope summary...', 'Périmètre de responsabilité...', 'Resumen...', 'Aufgabenbereich...')}
-                    className="w-full px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface)] text-xs"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
-                >
-                  <Plus className="w-3.5 h-3.5" /> {tr('Create Role', 'Créer le rôle', 'Crear rol', 'Rolle erstellen')}
-                </button>
-              </form>
-            </Can>
-
-            {selectedRole && (
-              <div className="border border-[var(--aurora-border)] rounded-xl overflow-hidden">
-                <div className="px-4 py-3 bg-[var(--aurora-surface-subtle)] border-b border-[var(--aurora-border)] flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-bold text-slate-900 dark:text-white">{selectedRole.name}</div>
-                    <div className="text-xs text-slate-500">{tr(selectedRole.descriptionEn, selectedRole.descriptionFr)}</div>
-                  </div>
-                  <div className="text-xs font-semibold tabular-nums text-[var(--aurora-primary)]">
-                    {selectedRole.permissionIds.length} / {ERP_PERMISSIONS.length} {tr('permissions active', 'permissions actives', 'permisos activos', 'Berechtigungen')}
-                  </div>
-                </div>
-                <div className="divide-y divide-[var(--aurora-border)]">
-                  {ERP_MODULES_META.map((mod) => {
-                    const modPerms = ERP_PERMISSIONS.filter((p) => p.module === mod.id);
-                    return (
-                      <div key={mod.id} className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                        <div className="min-w-[210px]">
-                          <div className="text-xs font-bold text-slate-900 dark:text-white">
-                            {tr(mod.labelEn, mod.labelFr)}
-                          </div>
-                          <div className="text-[11px] font-mono-num text-slate-500">
-                            {mod.id} · {mod.tier === 'core' ? 'Core RBAC' : 'ERP Module'}
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {modPerms.map((perm) => {
-                            const checked = selectedRole.permissionIds.includes(perm.id);
-                            const isLockedAdmin = (selectedRole.id === 'role_admin' && perm.module === 'admin') || !can('update', 'admin');
-                            return (
-                              <label
-                                key={perm.id}
-                                title={tr(perm.descriptionEn, perm.descriptionFr)}
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer select-none transition-colors ${
-                                  checked
-                                    ? 'bg-[var(--aurora-primary-soft)] border-[var(--aurora-primary)] text-[var(--aurora-primary)] font-semibold'
-                                    : 'border-[var(--aurora-border)] text-slate-600 dark:text-slate-300'
-                                } ${isLockedAdmin ? 'opacity-70 cursor-not-allowed' : ''}`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  disabled={isLockedAdmin}
-                                  onChange={() => {
-                                    toggleRolePermission(selectedRole.id, perm.id);
-                                    showToast(`${perm.id} ${checked ? tr('revoked', 'retirée') : tr('granted', 'accordée')}`);
-                                  }}
-                                  className="rounded border-slate-300"
-                                />
-                                <span className="font-mono-num">{perm.action}</span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
+          <AdminRolesNeonPanel onRolesCount={setRolesCount} />
         )}
       </div>
     </div>

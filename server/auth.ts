@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
-import { INITIAL_ERP_ROLES } from '../src/utils/rbac.ts';
+import { ALL_PERMISSION_IDS, INITIAL_ERP_ROLES } from '../src/utils/rbac.ts';
+import { resolvePermissionsForUser, resolveRoleRecordForCompany } from './rolesStore.ts';
 
 export interface AuthUserPublic {
   id: string;
@@ -11,6 +12,8 @@ export interface AuthUserPublic {
   workspaceId: string;
   role: 'owner' | 'member';
   rbacRoleId: string;
+  roleName?: string;
+  permissions?: string[];
   actif?: boolean;
   createdAt?: string;
 }
@@ -42,6 +45,7 @@ export interface SessionTokenPayload {
   workspaceId: string;
   role: 'owner' | 'member';
   rbacRoleId?: string;
+  permissions?: string[];
   exp: number;
 }
 
@@ -315,7 +319,7 @@ function normalizeUserRole(raw: unknown): 'owner' | 'member' {
 
 function normalizeRbacRoleId(raw: unknown, role: 'owner' | 'member'): string {
   if (role === 'owner') return 'role_admin';
-  if (typeof raw === 'string' && VALID_RBAC_ROLE_IDS.has(raw.trim())) {
+  if (typeof raw === 'string' && raw.trim().length > 0) {
     return raw.trim();
   }
   return 'role_sales';
@@ -368,6 +372,11 @@ export async function resolveActiveSession(
       }
       const role = normalizeUserRole(row.role);
       const rbacRoleId = normalizeRbacRoleId(row.rbac_role_id, role);
+      const roleRecord =
+        role === 'owner'
+          ? { name: 'Administrateur', permissionIds: [...ALL_PERMISSION_IDS] }
+          : await resolveRoleRecordForCompany(row.company_id, rbacRoleId, sql);
+      const permissions = role === 'owner' ? [...ALL_PERMISSION_IDS] : roleRecord ? roleRecord.permissionIds : [];
       const publicUser: AuthUserPublic = {
         id: row.id,
         email: row.email,
@@ -377,6 +386,8 @@ export async function resolveActiveSession(
         workspaceId: `ws_${row.company_id}`,
         role,
         rbacRoleId,
+        roleName: roleRecord?.name || rbacRoleId,
+        permissions,
         actif: true,
         createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined,
       };
@@ -389,6 +400,7 @@ export async function resolveActiveSession(
         workspaceId: publicUser.workspaceId,
         role: publicUser.role,
         rbacRoleId: publicUser.rbacRoleId,
+        permissions,
         exp: tokenClaims.exp,
       };
       return { claims: freshClaims, user: publicUser };
@@ -404,6 +416,11 @@ export async function resolveActiveSession(
   }
   const role = normalizeUserRole(stored.role);
   const rbacRoleId = normalizeRbacRoleId(stored.rbacRoleId, role);
+  const roleRecord =
+    role === 'owner'
+      ? { name: 'Administrateur', permissionIds: [...ALL_PERMISSION_IDS] }
+      : await resolveRoleRecordForCompany(stored.companyId, rbacRoleId);
+  const permissions = role === 'owner' ? [...ALL_PERMISSION_IDS] : roleRecord ? roleRecord.permissionIds : [];
   const publicUser: AuthUserPublic = {
     id: stored.id,
     email: stored.email,
@@ -413,6 +430,8 @@ export async function resolveActiveSession(
     workspaceId: stored.workspaceId,
     role,
     rbacRoleId,
+    roleName: roleRecord?.name || rbacRoleId,
+    permissions,
     actif: true,
     createdAt: stored.createdAt,
   };
@@ -425,6 +444,7 @@ export async function resolveActiveSession(
     workspaceId: publicUser.workspaceId,
     role: publicUser.role,
     rbacRoleId: publicUser.rbacRoleId,
+    permissions,
     exp: tokenClaims.exp,
   };
   return { claims: freshClaims, user: publicUser };
@@ -503,6 +523,8 @@ export async function registerCompanyAccount(input: {
     workspaceId,
     role: 'owner',
     rbacRoleId: 'role_admin',
+    roleName: 'Administrateur',
+    permissions: [...ALL_PERMISSION_IDS],
     actif: true,
     createdAt,
   };
@@ -588,6 +610,11 @@ export async function loginCompanyAccount(input: {
 
       const role = normalizeUserRole(row.role);
       const rbacRoleId = normalizeRbacRoleId(row.rbac_role_id, role);
+      const permissions = await resolvePermissionsForUser(
+        { companyId: row.company_id, role, rbacRoleId },
+        sql
+      );
+      const roleRec = role === 'owner' ? null : await resolveRoleRecordForCompany(row.company_id, rbacRoleId, sql);
       const publicUser: AuthUserPublic = {
         id: row.id,
         email: row.email,
@@ -597,6 +624,8 @@ export async function loginCompanyAccount(input: {
         workspaceId: `ws_${row.company_id}`,
         role,
         rbacRoleId,
+        roleName: role === 'owner' ? 'Administrateur' : roleRec?.name || rbacRoleId,
+        permissions,
         actif: true,
         createdAt: row.created_at ? new Date(row.created_at).toISOString() : undefined,
       };
@@ -614,6 +643,12 @@ export async function loginCompanyAccount(input: {
 
   const role = normalizeUserRole(stored.role);
   const rbacRoleId = normalizeRbacRoleId(stored.rbacRoleId, role);
+  const permissions = await resolvePermissionsForUser({
+    companyId: stored.companyId,
+    role,
+    rbacRoleId,
+  });
+  const roleRec = role === 'owner' ? null : await resolveRoleRecordForCompany(stored.companyId, rbacRoleId);
   const publicUser: AuthUserPublic = {
     id: stored.id,
     email: stored.email,
@@ -623,6 +658,8 @@ export async function loginCompanyAccount(input: {
     workspaceId: stored.workspaceId,
     role,
     rbacRoleId,
+    roleName: role === 'owner' ? 'Administrateur' : roleRec?.name || rbacRoleId,
+    permissions,
     actif: true,
     createdAt: stored.createdAt,
   };

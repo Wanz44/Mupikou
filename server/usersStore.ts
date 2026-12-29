@@ -6,7 +6,6 @@ import {
   getMemoryUserById,
   hashPassword,
   isAuthDatabaseConfigured,
-  isValidRbacRoleId,
   listMemoryUsersByCompany,
   sanitizeDisplayText,
   saveMemoryUser,
@@ -15,6 +14,7 @@ import {
   type AuthUserPublic,
   type SessionTokenPayload,
 } from './auth.ts';
+import { isValidRoleIdForCompany } from './rolesStore.ts';
 
 export interface CompanyUserRecord {
   id: string;
@@ -45,7 +45,7 @@ function mapDbUserRow(row: {
   const rbacRoleId =
     role === 'owner'
       ? 'role_admin'
-      : isValidRbacRoleId(row.rbac_role_id)
+      : typeof row.rbac_role_id === 'string' && row.rbac_role_id.trim().length > 0
         ? row.rbac_role_id.trim()
         : 'role_sales';
   return {
@@ -169,15 +169,15 @@ export async function createCompanyMember(
   }
 
   const rawRoleId = input.rbacRoleId ?? input.rbac_role_id;
-  if (!isValidRbacRoleId(rawRoleId)) {
+  if (!(await isValidRoleIdForCompany(claims.companyId, rawRoleId))) {
     return {
       ok: false,
       status: 400,
       code: 'INVALID_ROLE',
-      error: 'Rôle RBAC invalide. Sélectionnez un rôle officiel.',
+      error: 'Rôle RBAC invalide. Sélectionnez un rôle système ou un rôle personnalisé de votre entreprise.',
     };
   }
-  const rbacRoleId = rawRoleId.trim();
+  const rbacRoleId = (rawRoleId as string).trim();
 
   const userId = `usr_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
   const passwordHash = hashPassword(password);
@@ -313,15 +313,15 @@ export async function updateCompanyMember(
   let nextRoleId: string | undefined;
   if (hasRoleChange) {
     const rawRole = input.rbacRoleId ?? input.rbac_role_id;
-    if (!isValidRbacRoleId(rawRole)) {
+    if (!(await isValidRoleIdForCompany(claims.companyId, rawRole))) {
       return {
         ok: false,
         status: 400,
         code: 'INVALID_ROLE',
-        error: 'Rôle RBAC invalide. Sélectionnez un rôle officiel.',
+        error: 'Rôle RBAC invalide. Sélectionnez un rôle système ou un rôle personnalisé de votre entreprise.',
       };
     }
-    nextRoleId = rawRole.trim();
+    nextRoleId = (rawRole as string).trim();
   }
 
   let nextActif: boolean | undefined;
@@ -407,7 +407,11 @@ export async function updateCompanyMember(
         };
       }
 
-      const finalRoleId = nextRoleId ?? (isValidRbacRoleId(target.rbac_role_id) ? target.rbac_role_id : 'role_sales');
+      const finalRoleId =
+        nextRoleId ??
+        (typeof target.rbac_role_id === 'string' && target.rbac_role_id.trim().length > 0
+          ? target.rbac_role_id.trim()
+          : 'role_sales');
       const finalActif = nextActif !== undefined ? nextActif : target.actif !== false;
 
       const updatedRows = nextPasswordHash

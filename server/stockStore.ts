@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { neon, type NeonQueryFunction, type NeonQueryPromise } from '@neondatabase/serverless';
 import type { SessionTokenPayload } from './auth.ts';
-import { INITIAL_ERP_ROLES } from '../src/utils/rbac.ts';
+import { checkUserHasPermission } from './rolesStore.ts';
 import {
   buildMovementOccurrenceKey,
   cleanText,
@@ -308,39 +308,7 @@ export async function checkStockPermission(
   claims: SessionTokenPayload,
   action: StockActionPermission
 ): Promise<boolean> {
-  if (claims.role === 'owner' || claims.rbacRoleId === 'role_admin') return true;
-  const roleId = claims.rbacRoleId || 'role_sales';
-  const permId = `products:${action}`;
-
-  if (sql) {
-    try {
-      const rows = (await sql`
-        SELECT permission_id
-        FROM mupikou_role_permissions
-        WHERE company_id = ${claims.companyId}
-          AND role_id = ${roleId}
-          AND permission_id = ${permId}
-        LIMIT 1
-      `) as Array<{ permission_id: string }>;
-      if (rows.length > 0) return true;
-
-      const roleRows = (await sql`
-        SELECT id
-        FROM mupikou_roles
-        WHERE company_id = ${claims.companyId}
-          AND id = ${roleId}
-        LIMIT 1
-      `) as Array<{ id: string }>;
-      // If custom roles are provisioned for this company and role exists without this permission, deny strictly
-      if (roleRows.length > 0) return false;
-    } catch {
-      // Fallback to built-in RBAC role table if mupikou_role_permissions does not exist in this DB
-    }
-  }
-
-  const preset = INITIAL_ERP_ROLES.find((r) => r.id === roleId);
-  if (!preset) return false;
-  return preset.permissionIds.includes(permId);
+  return checkUserHasPermission(claims, `products:${action}`, sql);
 }
 
 function getDbUnavailableError(): StockErrorResult {

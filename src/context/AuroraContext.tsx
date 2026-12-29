@@ -138,6 +138,8 @@ export interface AuthUserInfo {
   workspaceId: string;
   role: 'owner' | 'member';
   rbacRoleId?: string;
+  roleName?: string;
+  permissions?: string[];
   actif?: boolean;
 }
 
@@ -168,6 +170,7 @@ interface AuroraContextValue {
   loginCompany: (input: { email: string; password: string }) => Promise<AuthActionResult>;
   changePassword: (newPassword: string) => Promise<AuthActionResult>;
   logoutCompany: () => void;
+  refreshSession: () => Promise<void>;
   getAuthToken: () => string | null;
   products: ProductItem[];
   addProduct: (p: Omit<ProductItem, 'id'>) => void;
@@ -504,21 +507,34 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     return employees.find((e) => e.id === activeEmployeeId) || employees[0] || INITIAL_ERP_EMPLOYEES[0];
   }, [authUser, employees, activeEmployeeId]);
 
-  const activeRole = React.useMemo(() => {
+  const activeRole = React.useMemo((): ErpRole => {
     if (authUser) {
-      const effectiveRoleId = authUser.role === 'owner' ? 'role_admin' : authUser.rbacRoleId || 'role_sales';
-      if (effectiveRoleId === 'role_admin') {
-        return INITIAL_ERP_ROLES.find((r) => r.id === 'role_admin') || INITIAL_ERP_ROLES[0];
-      }
-      return (
-        INITIAL_ERP_ROLES.find((r) => r.id === effectiveRoleId) ||
-        roles.find((r) => r.id === effectiveRoleId) ||
-        INITIAL_ERP_ROLES.find((r) => r.id === 'role_sales') ||
-        INITIAL_ERP_ROLES[0]
-      );
+      const effectiveRoleId = authUser.role === 'owner' ? 'role_admin' : authUser.rbacRoleId || '';
+      const serverPermissions = Array.isArray(authUser.permissions) ? authUser.permissions : [];
+      const resolvedName =
+        authUser.roleName ||
+        (effectiveRoleId === 'role_admin'
+          ? 'Administrateur'
+          : INITIAL_ERP_ROLES.find((r) => r.id === effectiveRoleId)?.name || effectiveRoleId || 'Sans rôle');
+      return {
+        id: effectiveRoleId,
+        name: resolvedName,
+        descriptionEn: '',
+        descriptionFr: '',
+        isSystem: INITIAL_ERP_ROLES.some((r) => r.id === effectiveRoleId),
+        // Strictly use server-resolved permissions from Neon (even when empty [] — zero fallback)
+        permissionIds: serverPermissions,
+      };
     }
-    return roles.find((r) => r.id === activeEmployee.roleId) || roles[0] || INITIAL_ERP_ROLES[0];
-  }, [authUser, roles, activeEmployee.roleId]);
+    return {
+      id: '',
+      name: 'Non connecté',
+      descriptionEn: '',
+      descriptionFr: '',
+      isSystem: false,
+      permissionIds: [],
+    };
+  }, [authUser]);
 
   const can = useCallback(
     (action: ErpAction, module: ErpModule) => hasPermission(activeRole, action, module),
@@ -695,7 +711,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     if (Array.isArray(remote.payroll)) setPayroll(remote.payroll as PayrollRecord[]);
     if (Array.isArray(remote.notifications)) setNotifications(remote.notifications as typeof INITIAL_NOTIFICATIONS);
     if (Array.isArray(remote.emails)) setEmails(remote.emails as typeof INITIAL_EMAILS);
-    if (Array.isArray(remote.roles) && remote.roles.length > 0) setRoles(remote.roles as ErpRole[]);
+    // Roles are managed exclusively by /api/roles (Neon single source of truth)
     if (Array.isArray(remote.employees) && remote.employees.length > 0) setEmployees(remote.employees as ErpEmployee[]);
     if (Array.isArray(remote.auditLogs)) setAuditLogs(remote.auditLogs as AuditLogEntry[]);
     if (Array.isArray(remote.manufacturingOrders)) {
@@ -1070,6 +1086,40 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const getAuthToken = useCallback(() => authTokenRef.current, []);
+
+  const refreshSession = useCallback(async () => {
+    const existingToken = authTokenRef.current;
+    try {
+      const res = await fetch('/api/auth', {
+        credentials: 'same-origin',
+        headers: existingToken ? { Authorization: `Bearer ${existingToken}` } : undefined,
+      });
+      if (!res.ok) {
+        if (res.status === 401) {
+          authTokenRef.current = null;
+          setAuthUser(null);
+        }
+        return;
+      }
+      const data = (await res.json()) as {
+        ok: boolean;
+        authenticated?: boolean;
+        token?: string | null;
+        user?: AuthUserInfo | null;
+      };
+      if (data.ok && data.authenticated && data.user) {
+        if (data.token) {
+          authTokenRef.current = data.token;
+        }
+        setAuthUser(data.user);
+      } else {
+        authTokenRef.current = null;
+        setAuthUser(null);
+      }
+    } catch {
+      // Keep current session state on transient network error
+    }
+  }, []);
 
   const logoutCompany = useCallback(() => {
     authTokenRef.current = null;
@@ -2047,6 +2097,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         loginCompany,
         changePassword,
         logoutCompany,
+        refreshSession,
         getAuthToken,
         products,
         addProduct,

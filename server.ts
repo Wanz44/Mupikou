@@ -8,6 +8,7 @@ import {
   getAuthSessionInfo,
   isHttpsRequest,
   isTrustedCookieRequest,
+  listMemoryUsersByCompany,
   loginCompanyAccount,
   registerCompanyAccount,
   resolveActiveSession,
@@ -35,6 +36,13 @@ import {
   listCompanyUsers,
   updateCompanyMember,
 } from './server/usersStore.ts';
+import {
+  createCompanyRole,
+  deleteCompanyRole,
+  isRolesDatabaseConfigured,
+  listCompanyRoles,
+  updateCompanyRole,
+} from './server/rolesStore.ts';
 
 async function createApp() {
   const app = express();
@@ -229,6 +237,139 @@ async function createApp() {
 
   app.put('/api/users', handleUpdateUser);
   app.patch('/api/users', handleUpdateUser);
+
+  const countAssignedUsersForRole = async (companyId: string, roleId: string): Promise<number> => {
+    if (isRolesDatabaseConfigured()) return 0; // DB check runs inside deleteCompanyRole
+    return listMemoryUsersByCompany(companyId).filter((u) => u.rbacRoleId === roleId).length;
+  };
+
+  app.get('/api/roles', async (req, res) => {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    try {
+      const result = await listCompanyRoles(session.claims);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('GET /api/roles failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service rôles.' });
+    }
+  });
+
+  app.post('/api/roles', async (req, res) => {
+    if (!isTrustedCookieRequest(req.headers)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      return;
+    }
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const payload = req.body as Record<string, unknown> | undefined;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
+      return;
+    }
+    try {
+      const action = String(payload.action || 'create').toLowerCase();
+      if (action === 'update') {
+        const roleId = typeof req.query.id === 'string' ? req.query.id : payload.id ?? payload.roleId;
+        const result = await updateCompanyRole(session.claims, roleId, payload);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (action === 'delete') {
+        const roleId = typeof req.query.id === 'string' ? req.query.id : payload.id ?? payload.roleId;
+        const result = await deleteCompanyRole(session.claims, roleId, countAssignedUsersForRole);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      const result = await createCompanyRole(session.claims, payload);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('POST /api/roles failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service rôles.' });
+    }
+  });
+
+  const handleUpdateRole: express.RequestHandler = async (req, res) => {
+    if (!isTrustedCookieRequest(req.headers)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      return;
+    }
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const payload = req.body as Record<string, unknown> | undefined;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
+      return;
+    }
+    const roleId = typeof req.query.id === 'string' ? req.query.id : payload.id ?? payload.roleId;
+    try {
+      const result = await updateCompanyRole(session.claims, roleId, payload);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('PUT/PATCH /api/roles failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service rôles.' });
+    }
+  };
+
+  app.put('/api/roles', handleUpdateRole);
+  app.patch('/api/roles', handleUpdateRole);
+
+  app.delete('/api/roles', async (req, res) => {
+    if (!isTrustedCookieRequest(req.headers)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      return;
+    }
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const bodyObj =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const roleId = typeof req.query.id === 'string' ? req.query.id : bodyObj.id ?? bodyObj.roleId;
+    try {
+      const result = await deleteCompanyRole(session.claims, roleId, countAssignedUsersForRole);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('DELETE /api/roles failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service rôles.' });
+    }
+  });
 
   app.get('/api/sync', async (req, res) => {
     const session = await resolveActiveSession(req.headers);

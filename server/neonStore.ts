@@ -1,6 +1,7 @@
 import { neon, type NeonQueryFunction } from '@neondatabase/serverless';
 import type { SessionTokenPayload } from './auth.ts';
-import { INITIAL_ERP_ROLES } from '../src/utils/rbac.ts';
+import { hasPermissionId } from '../src/utils/rbac.ts';
+import { resolvePermissionsForUser } from './rolesStore.ts';
 
 export const WORKSPACE_SNAPSHOT_KEYS = [
   'products',
@@ -209,32 +210,6 @@ async function ensureNeonSchema(): Promise<NeonQueryFunction<false, false> | nul
       ADD COLUMN IF NOT EXISTS actor_user_id TEXT NOT NULL DEFAULT ''
     `;
     await sql`
-      CREATE TABLE IF NOT EXISTS mupikou_roles (
-        id TEXT NOT NULL,
-        company_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        PRIMARY KEY (company_id, id)
-      )
-    `;
-    await sql`
-      CREATE TABLE IF NOT EXISTS mupikou_permissions (
-        id TEXT PRIMARY KEY,
-        module TEXT NOT NULL,
-        action TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT ''
-      )
-    `;
-    await sql`
-      CREATE TABLE IF NOT EXISTS mupikou_role_permissions (
-        company_id TEXT NOT NULL,
-        role_id TEXT NOT NULL,
-        permission_id TEXT NOT NULL,
-        PRIMARY KEY (company_id, role_id, permission_id)
-      )
-    `;
-    await sql`
       CREATE TABLE IF NOT EXISTS mupikou_audit_logs (
         id TEXT PRIMARY KEY,
         company_id TEXT NOT NULL,
@@ -277,29 +252,12 @@ export const SNAPSHOT_KEY_REQUIRED_PERMISSIONS: Record<WorkspaceSnapshotKey, str
   auditLogs: ['admin:create', 'admin:update', 'admin:delete'],
 };
 
-function getMemberEffectivePermissions(
-  claims: SessionTokenPayload,
-  existingSnapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>> | null | undefined
-): Set<string> {
-  const roleId = claims.rbacRoleId || 'role_sales';
-  if (existingSnapshot && Array.isArray(existingSnapshot.roles)) {
-    const roleRow = existingSnapshot.roles.find(
-      (r): r is { id?: unknown; permissionIds?: unknown } =>
-        Boolean(r && typeof r === 'object' && (r as { id?: unknown }).id === roleId)
-    );
-    if (roleRow && Array.isArray(roleRow.permissionIds)) {
-      return new Set(roleRow.permissionIds.filter((p): p is string => typeof p === 'string'));
-    }
-  }
-  const preset = INITIAL_ERP_ROLES.find((r) => r.id === roleId);
-  return new Set(preset?.permissionIds || []);
-}
-
-export function checkMemberSnapshotWritePermissions(
+export async function checkMemberSnapshotWritePermissions(
   claims: SessionTokenPayload,
   existingSnapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>> | null | undefined,
-  incomingSnapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>>
-): { ok: true } | { ok: false; status: 403; error: string } {
+  incomingSnapshot: Partial<Record<WorkspaceSnapshotKey, unknown[]>>,
+  sql?: NeonQueryFunction<false, false> | null
+): Promise<{ ok: true } | { ok: false; status: 403; error: string }> {
   if (claims.role === 'owner' || claims.rbacRoleId === 'role_admin') {
     return { ok: true };
   }
@@ -312,7 +270,10 @@ export function checkMemberSnapshotWritePermissions(
     };
   }
 
-  const perms = getMemberEffectivePermissions(claims, existingSnapshot);
+  const resolvedPerms = Array.isArray(claims.permissions)
+    ? claims.permissions
+    : await resolvePermissionsForUser(claims, sql);
+  const perms = new Set<string>(resolvedPerms);
   for (const key of WORKSPACE_SNAPSHOT_KEYS) {
     if (!(key in incomingSnapshot) || incomingSnapshot[key] === undefined) continue;
     const prevJson = JSON.stringify(existingSnapshot[key] ?? []);
@@ -320,7 +281,7 @@ export function checkMemberSnapshotWritePermissions(
     if (prevJson === nextJson) continue;
 
     const requiredAny = SNAPSHOT_KEY_REQUIRED_PERMISSIONS[key];
-    const allowed = requiredAny.some((perm) => perms.has(perm));
+    const allowed = requiredAny.some((perm) => hasPermissionId(perms, perm));
     if (!allowed) {
       return {
         ok: false,
@@ -474,7 +435,7 @@ export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: 
       if (existing.companyId !== claims.companyId) {
         return { ok: false as const, status: 403 as const, error: 'Access denied for this company workspace.' };
       }
-      const rbacCheck = checkMemberSnapshotWritePermissions(claims, existing.snapshot, input.snapshot);
+      const rbacCheck = await checkMemberSnapshotWritePermissions(claims, existing.snapshot, input.snapshot);
       if (!rbacCheck.ok) {
         return rbacCheck;
       }
@@ -510,7 +471,7 @@ export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: 
       };
     }
 
-    const bootstrapCheck = checkMemberSnapshotWritePermissions(claims, null, input.snapshot);
+    const bootstrapCheck = await checkMemberSnapshotWritePermissions(claims, null, input.snapshot);
     if (!bootstrapCheck.ok) {
       return bootstrapCheck;
     }
@@ -561,7 +522,7 @@ export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: 
     if (pre && pre.company_id && pre.company_id !== claims.companyId) {
       return { ok: false as const, status: 403 as const, error: 'Access denied for this company workspace.' };
     }
-    const rbacCheck = checkMemberSnapshotWritePermissions(claims, pre ? pre.snapshot : null, input.snapshot);
+    const rbacCheck = await checkMemberSnapshotWritePermissions(claims, pre ? pre.snapshot : null, input.snapshot, sql);
     if (!rbacCheck.ok) {
       return rbacCheck;
     }
@@ -650,32 +611,7 @@ export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: 
     `;
   }
 
-  // Mirror normalized RBAC roles & AuditLogs into SQL tables for relational audit queries
-  if (Array.isArray(input.snapshot.roles)) {
-    for (const rawRole of input.snapshot.roles.slice(0, 50)) {
-      if (!rawRole || typeof rawRole !== 'object') continue;
-      const roleObj = rawRole as { id?: unknown; name?: unknown; descriptionFr?: unknown; permissionIds?: unknown };
-      const roleId = typeof roleObj.id === 'string' ? roleObj.id.slice(0, 64) : '';
-      const roleName = typeof roleObj.name === 'string' ? roleObj.name.slice(0, 80) : '';
-      if (!roleId || !roleName) continue;
-      await sql`
-        INSERT INTO mupikou_roles (id, company_id, name, description, updated_at)
-        VALUES (${roleId}, ${claims.companyId}, ${roleName}, ${String(roleObj.descriptionFr || '').slice(0, 240)}, NOW())
-        ON CONFLICT (company_id, id) DO UPDATE
-        SET name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW()
-      `;
-      if (Array.isArray(roleObj.permissionIds)) {
-        for (const pId of roleObj.permissionIds.slice(0, 80)) {
-          if (typeof pId !== 'string') continue;
-          await sql`
-            INSERT INTO mupikou_role_permissions (company_id, role_id, permission_id)
-            VALUES (${claims.companyId}, ${roleId}, ${pId.slice(0, 80)})
-            ON CONFLICT (company_id, role_id, permission_id) DO NOTHING
-          `;
-        }
-      }
-    }
-  }
+  // Note: mupikou_roles and mupikou_role_permissions are managed exclusively by /api/roles.
 
   if (Array.isArray(input.snapshot.auditLogs)) {
     for (const rawLog of input.snapshot.auditLogs.slice(0, 50)) {
