@@ -621,6 +621,36 @@ export function getRequiredModuleForPath(path: string): ErpModule | null {
   return null;
 }
 
+const AUTHORIZED_LANDING_CANDIDATES: ReadonlyArray<{ permissionId: string; path: string }> = [
+  { permissionId: 'dashboard:read', path: '/dashboard/stock' },
+  { permissionId: 'products:read', path: '/stock/articles' },
+  { permissionId: 'vendors:read', path: '/achats/bons-de-commande' },
+  { permissionId: 'sales:read', path: '/ventes/commandes' },
+  { permissionId: 'clients:read', path: '/apps/crm/deals' },
+  { permissionId: 'production:read', path: '/apps/production/orders' },
+  { permissionId: 'accounting:read', path: '/apps/accounting/treasury' },
+  { permissionId: 'hr:read', path: '/apps/hrm/payroll' },
+  { permissionId: 'analytics:read', path: '/dashboard/analytics' },
+  { permissionId: 'support:read', path: '/apps/email/inbox' },
+  { permissionId: 'marketplace:read', path: '/apps/ecommerce/customer/products' },
+  { permissionId: 'admin:read', path: '/apps/admin/users' },
+];
+
+/**
+ * Returns the first workspace route authorized by the role's permission set,
+ * or null if the user has no module access at all.
+ */
+export function getFirstAuthorizedPath(
+  permissionIds: readonly string[] | ReadonlySet<string> | null | undefined
+): string | null {
+  for (const candidate of AUTHORIZED_LANDING_CANDIDATES) {
+    if (hasPermissionId(permissionIds, candidate.permissionId)) {
+      return candidate.path;
+    }
+  }
+  return null;
+}
+
 export function computeManufacturingMetrics(orders: ManufacturingOrder[]) {
   let totalPlanned = 0;
   let totalCompleted = 0;

@@ -77,7 +77,11 @@ test('password hashing and Bearer session token verification work securely', asy
     assert.equal(goodLogin.ok, true);
 
     if (claims) {
-      const pwUpdate = await updateAccountPassword(claims, 'NewStrongPass99!');
+      const pwUpdate = await updateAccountPassword(claims, {
+        currentPassword: 'MupikouSecret123!',
+        newPassword: 'NewStrongPass99!',
+        confirmPassword: 'NewStrongPass99!',
+      });
       assert.equal(pwUpdate.ok, true);
       const loginNew = await loginCompanyAccount({ email: 'ceo@wanzcorp.cd', password: 'NewStrongPass99!' });
       assert.equal(loginNew.ok, true);

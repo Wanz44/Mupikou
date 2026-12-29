@@ -455,15 +455,22 @@ function AdminUsersNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
                       )}
                     </td>
                     <td className="py-3 px-4">
-                      <span
-                        className={`px-2 py-0.5 rounded-full font-semibold ${
-                          u.actif
-                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-                            : 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
-                        }`}
-                      >
-                        {u.actif ? 'Actif' : 'Désactivé'}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold ${
+                            u.actif
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+                              : 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
+                          }`}
+                        >
+                          {u.actif ? 'Actif' : 'Désactivé'}
+                        </span>
+                        {u.mustChangePassword && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800">
+                            MDP à changer
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       {isOwner ? (

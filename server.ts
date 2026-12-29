@@ -6,6 +6,7 @@ import {
   buildClearSessionCookieHeader,
   buildSessionCookieHeader,
   getAuthSessionInfo,
+  getPasswordChangeRequiredBlock,
   isHttpsRequest,
   isTrustedCookieRequest,
   listMemoryUsersByCompany,
@@ -53,6 +54,11 @@ async function createApp() {
     const session = await resolveActiveSession(req.headers);
     if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
       return;
     }
     try {
@@ -136,7 +142,14 @@ async function createApp() {
       }
 
       if (action === 'change_password') {
-        const result = await updateAccountPassword(session.claims, payload.password);
+        const result = await updateAccountPassword(session.claims, {
+          currentPassword: payload.currentPassword,
+          newPassword: payload.newPassword ?? payload.password,
+          confirmPassword: payload.confirmPassword,
+        });
+        if (result.ok) {
+          res.setHeader('Set-Cookie', buildSessionCookieHeader(result.token, isHttps));
+        }
         res.status(result.status).json(result);
         return;
       }
@@ -152,6 +165,11 @@ async function createApp() {
     const session = await resolveActiveSession(req.headers);
     if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
       return;
     }
     try {
@@ -175,6 +193,11 @@ async function createApp() {
     const session = await resolveActiveSession(req.headers);
     if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
       return;
     }
     const payload = req.body as Record<string, unknown> | undefined;
@@ -216,6 +239,11 @@ async function createApp() {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
     const payload = req.body as Record<string, unknown> | undefined;
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
@@ -249,6 +277,11 @@ async function createApp() {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
     try {
       const result = await listCompanyRoles(session.claims);
       if (!result.ok) {
@@ -270,6 +303,11 @@ async function createApp() {
     const session = await resolveActiveSession(req.headers);
     if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
       return;
     }
     const payload = req.body as Record<string, unknown> | undefined;
@@ -321,6 +359,11 @@ async function createApp() {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
     const payload = req.body as Record<string, unknown> | undefined;
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
@@ -353,6 +396,11 @@ async function createApp() {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
     const bodyObj =
       req.body && typeof req.body === 'object' && !Array.isArray(req.body)
         ? (req.body as Record<string, unknown>)
@@ -377,6 +425,11 @@ async function createApp() {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
 
     try {
       const workspaceId = typeof req.query.workspaceId === 'string' ? req.query.workspaceId : undefined;
@@ -396,6 +449,11 @@ async function createApp() {
     const session = await resolveActiveSession(req.headers);
     if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
       return;
     }
 
@@ -418,6 +476,11 @@ async function createApp() {
     const session = await resolveActiveSession(req.headers);
     if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
       return;
     }
     const claims = session.claims;
@@ -466,6 +529,11 @@ async function createApp() {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
       return;
     }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
     const claims = session.claims;
 
     const payload = req.body as Record<string, unknown> | undefined;
@@ -510,6 +578,11 @@ async function createApp() {
     const session = await resolveActiveSession(req.headers);
     if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
       return;
     }
     const claims = session.claims;

@@ -1,4 +1,8 @@
-import { isTrustedCookieRequest, resolveActiveSession } from '../server/auth.ts';
+import {
+  getPasswordChangeRequiredBlock,
+  isTrustedCookieRequest,
+  resolveActiveSession,
+} from '../server/auth.ts';
 import {
   createStockArticle,
   createStockMovement,
@@ -33,6 +37,11 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
     const session = await resolveActiveSession(req.headers);
     if (!session) {
       res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
       return;
     }
     const claims = session.claims;

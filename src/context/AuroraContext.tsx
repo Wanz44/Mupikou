@@ -140,11 +140,15 @@ export interface AuthUserInfo {
   roleName?: string;
   permissions?: string[];
   actif?: boolean;
+  mustChangePassword?: boolean;
 }
 
 interface AuthActionResult {
   ok: boolean;
   error?: string;
+  code?: string;
+  status?: number;
+  user?: AuthUserInfo;
 }
 
 interface AuroraContextValue {
@@ -167,7 +171,11 @@ interface AuroraContextValue {
     password: string;
   }) => Promise<AuthActionResult>;
   loginCompany: (input: { email: string; password: string }) => Promise<AuthActionResult>;
-  changePassword: (newPassword: string) => Promise<AuthActionResult>;
+  changePassword: (input: {
+    currentPassword: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) => Promise<AuthActionResult>;
   logoutCompany: () => void;
   refreshSession: () => Promise<void>;
   getAuthToken: () => string | null;
@@ -837,6 +845,9 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
 
       const activeUser = authUserRef.current;
       const activeToken = authTokenRef.current;
+      if (activeUser?.mustChangePassword) {
+        return;
+      }
       const authScope = activeUser ? makeTenantScopeKey(activeUser.companyId, activeUser.id) : null;
 
       // Strictly block any sync before the connected company's workspace state is loaded
@@ -1142,14 +1153,14 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'register', ...input }),
         });
-        const data = (await res.json()) as { ok: boolean; token?: string; user?: AuthUserInfo; error?: string };
+        const data = (await res.json()) as { ok: boolean; token?: string; user?: AuthUserInfo; error?: string; code?: string };
         if (!res.ok || !data.ok || !data.token || !data.user) {
-          return { ok: false, error: data.error || 'Registration failed.' };
+          return { ok: false, status: res.status, code: data.code, error: data.error || 'Inscription impossible.' };
         }
         activateAuthenticatedUser(data.user, data.token);
-        return { ok: true };
+        return { ok: true, status: res.status, user: data.user };
       } catch {
-        return { ok: false, error: 'Network error during registration.' };
+        return { ok: false, error: 'Erreur réseau lors de l’inscription.' };
       }
     },
     [activateAuthenticatedUser]
@@ -1164,43 +1175,66 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'login', ...input }),
         });
-        const data = (await res.json()) as { ok: boolean; token?: string; user?: AuthUserInfo; error?: string };
+        const data = (await res.json()) as { ok: boolean; token?: string; user?: AuthUserInfo; error?: string; code?: string };
         if (!res.ok || !data.ok || !data.token || !data.user) {
-          return { ok: false, error: data.error || 'Invalid credentials.' };
+          return { ok: false, status: res.status, code: data.code, error: data.error || 'E-mail ou mot de passe incorrect.' };
         }
         activateAuthenticatedUser(data.user, data.token);
-        return { ok: true };
+        return { ok: true, status: res.status, user: data.user };
       } catch {
-        return { ok: false, error: 'Network error during sign in.' };
+        return { ok: false, error: 'Erreur réseau lors de la connexion.' };
       }
     },
     [activateAuthenticatedUser]
   );
 
-  const changePassword = useCallback(async (newPassword: string): Promise<AuthActionResult> => {
-    const token = authTokenRef.current;
-    if (!token) {
-      return { ok: false, error: 'Please sign in before changing your password.' };
-    }
-    try {
-      const res = await fetch('/api/auth', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ action: 'change_password', password: newPassword }),
-      });
-      const data = (await res.json()) as { ok: boolean; error?: string };
-      if (!res.ok || !data.ok) {
-        return { ok: false, error: data.error || 'Unable to update password.' };
+  const changePassword = useCallback(
+    async (input: {
+      currentPassword: string;
+      newPassword: string;
+      confirmPassword: string;
+    }): Promise<AuthActionResult> => {
+      const token = authTokenRef.current;
+      if (!token) {
+        return { ok: false, error: 'Veuillez vous connecter avant de modifier votre mot de passe.' };
       }
-      return { ok: true };
-    } catch {
-      return { ok: false, error: 'Network error while updating password.' };
-    }
-  }, []);
+      try {
+        const res = await fetch('/api/auth', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action: 'change_password', ...input }),
+        });
+        const data = (await res.json()) as {
+          ok: boolean;
+          token?: string;
+          user?: AuthUserInfo;
+          error?: string;
+          code?: string;
+        };
+        if (!res.ok || !data.ok) {
+          return {
+            ok: false,
+            status: res.status,
+            code: data.code,
+            error: data.error || 'Impossible de modifier le mot de passe.',
+          };
+        }
+        if (data.token && data.user) {
+          activateAuthenticatedUser(data.user, data.token);
+        } else if (data.user) {
+          setAuthUser(data.user);
+        }
+        return { ok: true, status: res.status, user: data.user };
+      } catch {
+        return { ok: false, error: 'Erreur réseau lors de la modification du mot de passe.' };
+      }
+    },
+    [activateAuthenticatedUser]
+  );
 
   const getAuthToken = useCallback(() => authTokenRef.current, []);
 

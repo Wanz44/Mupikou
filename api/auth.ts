@@ -112,7 +112,14 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
       }
 
       if (action === 'change_password') {
-        const result = await updateAccountPassword(session.claims, payload.password);
+        const result = await updateAccountPassword(session.claims, {
+          currentPassword: payload.currentPassword,
+          newPassword: payload.newPassword ?? payload.password,
+          confirmPassword: payload.confirmPassword,
+        });
+        if (result.ok && res.setHeader) {
+          res.setHeader('Set-Cookie', buildSessionCookieHeader(result.token, isHttps));
+        }
         res.status(result.status).json(result);
         return;
       }

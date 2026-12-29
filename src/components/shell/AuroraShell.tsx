@@ -397,10 +397,10 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
               <Menu className="w-5 h-5" />
             </button>
             <a
-              href="/dashboard/ecommerce"
+              href="/"
               onClick={(e) => {
                 e.preventDefault();
-                navigate('/dashboard/ecommerce');
+                navigate('/');
               }}
               className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0"
             >
@@ -409,6 +409,19 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
                 mupikou
               </span>
             </a>
+            {isAuthenticated && authUser && (
+              <div
+                aria-label={tr('Active company and role', 'Entreprise et rôle actifs', 'Empresa y rol activos', 'Unternehmen und Rolle')}
+                className="flex flex-col min-w-0 max-w-[140px] sm:max-w-[260px] pl-2 sm:pl-3 border-l border-[var(--aurora-border)] leading-tight"
+              >
+                <span className="text-[11px] sm:text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {authUser.companyName}
+                </span>
+                <span className="text-[10px] sm:text-[11px] font-medium text-[var(--aurora-primary)] truncate">
+                  {authUser.roleName || activeRole.name}
+                </span>
+              </div>
+            )}
           </div>
 
           {showTopnavLinks && (

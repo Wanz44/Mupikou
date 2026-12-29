@@ -2,7 +2,7 @@ import React from 'react';
 import { AuroraProvider, useAurora } from './context/AuroraContext';
 import { AuroraShell } from './components/shell/AuroraShell';
 import { RouteGuard } from './components/auth/Can';
-import { getRequiredModuleForPath } from './utils/rbac';
+import { getFirstAuthorizedPath, getRequiredModuleForPath } from './utils/rbac';
 import { EcommerceDashboard } from './pages/dashboards/EcommerceDashboard';
 import { ProjectDashboard } from './pages/dashboards/ProjectDashboard';
 import { CrmDashboard } from './pages/dashboards/CrmDashboard';
@@ -45,17 +45,34 @@ import {
 } from './pages/misc/PagesSuite';
 
 function AuroraRouteSwitch() {
-  const { currentPath, isAuthenticated, authChecking, navigate, tr } = useAurora();
-  const path = currentPath === '/' ? '/dashboard/ecommerce' : currentPath;
-  const isAuthRoute = path.startsWith('/authentication/');
+  const { currentPath, isAuthenticated, authChecking, authUser, navigate, tr } = useAurora();
+  const isAuthRoute = currentPath.startsWith('/authentication/');
+  const mustChangePassword = Boolean(isAuthenticated && authUser?.mustChangePassword);
+  const path =
+    currentPath === '/'
+      ? getFirstAuthorizedPath(authUser?.permissions) || '/pages/account'
+      : currentPath;
 
   React.useEffect(() => {
-    if (!authChecking && !isAuthenticated && !isAuthRoute) {
+    if (authChecking) return;
+    if (!isAuthenticated && !isAuthRoute) {
+      navigate('/authentication/default/jwt/login');
+      return;
+    }
+    if (mustChangePassword && currentPath !== '/authentication/default/jwt/set-password') {
+      navigate('/authentication/default/jwt/set-password');
+      return;
+    }
+    if (currentPath === '/authentication/default/jwt/2FA') {
       navigate('/authentication/default/jwt/login');
     }
-  }, [authChecking, isAuthenticated, isAuthRoute, navigate]);
+  }, [authChecking, isAuthenticated, isAuthRoute, mustChangePassword, currentPath, navigate]);
 
-  if (authChecking || (!isAuthenticated && !isAuthRoute)) {
+  if (
+    authChecking ||
+    (!isAuthenticated && !isAuthRoute) ||
+    (mustChangePassword && currentPath !== '/authentication/default/jwt/set-password')
+  ) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-[var(--aurora-surface-subtle)] text-slate-600 dark:text-slate-300">
         <div
@@ -72,8 +89,8 @@ function AuroraRouteSwitch() {
 
   // Standalone Auth & Error 404 routes
   if (isAuthRoute) {
-    const mode = path.split('/').pop() || 'login';
-    return <AuthPage mode={mode} />;
+    const mode = currentPath.split('/').pop() || 'login';
+    return <AuthPage mode={mode === '2FA' ? 'login' : mode} />;
   }
   if (path === '/error/404') {
     return <AuthPage mode="404" />;

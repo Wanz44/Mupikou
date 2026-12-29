@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Check, ArrowRight, Bell, ShieldCheck, AlertTriangle, Globe } from 'lucide-react';
+import { Check, ArrowRight, Bell, ShieldCheck, AlertTriangle, Globe, Eye, EyeOff, KeyRound, LogOut, Building2, Info } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
 import { ASSETS } from '../../data/seedData';
 import { translateNotification, type AppLanguage } from '../../utils/i18n';
 import { formatUserErrorMessage } from '../../utils/toast';
+import { getFirstAuthorizedPath } from '../../utils/rbac';
 
 export function AccountSettingsPage() {
   const { settings, updateSettings, showToast, tr, authUser, isAuthenticated, navigate } = useAurora();
@@ -131,30 +132,38 @@ export function AccountSettingsPage() {
 
       {tab === 'security' && (
         <div className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <div className="text-sm font-bold">{tr('Two-Factor Authentication', 'Authentification à deux facteurs', 'Autenticación de dos factores', 'Zwei-Faktor-Authentifizierung')}</div>
-              <div className="text-xs text-slate-500">{tr('Hardware key and authenticator app verification active', 'Vérification par clé matérielle et application active', 'Llave de hardware y app verificadora activas', 'Hardware-Schlüssel und Authenticator aktiv')}</div>
+              <div className="text-sm font-bold">{tr('Account password', 'Mot de passe du compte', 'Contraseña de la cuenta', 'Kontopasswort')}</div>
+              <div className="text-xs text-slate-500">
+                {tr(
+                  'Change your password using your current password. If you forgot it, contact your administrator.',
+                  'Modifiez votre mot de passe avec votre mot de passe actuel. En cas d’oubli, contactez votre administrateur.',
+                  'Cambia tu contraseña con la contraseña actual. Si la olvidaste, contacta a tu administrador.',
+                  'Ändern Sie Ihr Passwort mit dem aktuellen Passwort. Bei Verlust wenden Sie sich an Ihren Administrator.'
+                )}
+              </div>
             </div>
-            <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">{tr('Enabled', 'Activée', 'Activado', 'Aktiviert')}</span>
+            <button
+              type="button"
+              onClick={() => navigate('/authentication/default/jwt/set-password')}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold min-h-[40px] shrink-0"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              {tr('Change my password', 'Changer mon mot de passe', 'Cambiar mi contraseña', 'Passwort ändern')}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              showToast(
-                tr(
-                  'Simulation only: no reset email was sent from the server.',
-                  'Action simulée : aucun e-mail de réinitialisation n’a été envoyé. Contactez un administrateur.',
-                  'Simulación: no se envió ningún correo de restablecimiento.',
-                  'Simulation: Es wurde keine Reset-E-Mail versendet.'
-                ),
-                'warning'
-              )
-            }
-            className="px-4 py-2 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold"
-          >
-            {tr('Send Password Reset Link', 'Envoyer le lien de réinitialisation', 'Enviar enlace de cambio de clave', 'Passwort-Reset-Link senden')}
-          </button>
+          <div className="pt-3 border-t border-[var(--aurora-border)] flex items-start gap-2 text-xs text-slate-500">
+            <Info className="w-4 h-4 shrink-0 mt-0.5 text-slate-400" />
+            <span>
+              {tr(
+                'Forgot your password? Contact your company administrator to issue a temporary password.',
+                'Mot de passe oublié ? Contactez votre administrateur d’entreprise pour obtenir un mot de passe temporaire.',
+                '¿Olvidaste tu contraseña? Contacta al administrador de tu empresa.',
+                'Passwort vergessen? Kontaktieren Sie Ihren Administrator.'
+              )}
+            </span>
+          </div>
         </div>
       )}
 
@@ -434,88 +443,217 @@ export function FaqPage() {
 }
 
 export function AuthPage({ mode }: { mode: string }) {
-  const { navigate, showToast, tr, settings, loginCompany, registerCompany, changePassword, isAuthenticated } = useAurora();
+  const {
+    navigate,
+    showToast,
+    tr,
+    settings,
+    loginCompany,
+    registerCompany,
+    changePassword,
+    logoutCompany,
+    isAuthenticated,
+    authUser,
+  } = useAurora();
+
+  // Treat removed simulated 2FA route as login
+  const effectiveMode = mode === '2FA' ? 'login' : mode;
+
   const [name, setName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [code2fa, setCode2fa] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+
+  const [showPassword, setShowPassword] = useState(false);
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  if (mode === '404') {
+  const resetErrors = () => {
+    setErrorMsg(null);
+    setFieldErrors({});
+  };
+
+  const clearFieldError = (key: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const navigateToFirstAllowedPage = (permissions: string[] | undefined) => {
+    const target = getFirstAuthorizedPath(permissions);
+    if (target) {
+      navigate(target);
+      return;
+    }
+    showToast(
+      tr(
+        'Your role currently has no authorized module. Contact your administrator.',
+        'Votre rôle n’a actuellement accès à aucun module. Contactez votre administrateur.',
+        'Tu rol no tiene acceso a ningún módulo. Contacta a tu administrador.',
+        'Ihre Rolle hat derzeit keinen Zugriff auf ein Modul. Kontaktieren Sie Ihren Administrator.'
+      ),
+      'warning'
+    );
+    navigate('/pages/account');
+  };
+
+  if (effectiveMode === '404') {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-6 text-center bg-[var(--aurora-bg)] space-y-4">
+      <div className="min-h-dvh flex flex-col items-center justify-center p-6 text-center bg-[var(--aurora-bg)] space-y-4">
         <AlertTriangle className="w-12 h-12 text-amber-500" />
-        <h1 className="text-4xl font-bold">{tr('404 — Page Not Found', '404 — Page introuvable', '404 — Página no encontrada', '404 — Seite nicht gefunden')}</h1>
+        <h1 className="text-3xl sm:text-4xl font-bold">{tr('404 — Page Not Found', '404 — Page introuvable', '404 — Página no encontrada', '404 — Seite nicht gefunden')}</h1>
         <p className="text-sm text-slate-500 max-w-md">{tr('The requested route does not exist in this workspace.', 'La page demandée n’existe pas dans cet espace de travail.', 'La ruta solicitada no existe.', 'Die angeforderte Seite existiert nicht.')}</p>
         <button
           type="button"
-          onClick={() => navigate('/dashboard/ecommerce')}
-          className="px-5 py-2.5 rounded-xl bg-[var(--aurora-primary)] text-white text-xs font-semibold"
+          onClick={() => navigate('/')}
+          className="px-5 py-2.5 rounded-xl bg-[var(--aurora-primary)] text-white text-xs font-semibold min-h-[44px]"
         >
-          {tr('Back to E-commerce Dashboard', 'Retour au tableau E-commerce', 'Volver al panel E-commerce', 'Zurück zum E-Commerce-Dashboard')}
+          {tr('Back to Workspace', 'Retour à l’espace', 'Volver al espacio', 'Zurück zum Arbeitsbereich')}
         </button>
       </div>
     );
   }
 
+  const mustChange = Boolean(authUser?.mustChangePassword);
+
   const modeLabel =
-    mode === 'login'
-      ? tr('Login', 'Connexion', 'Iniciar sesión', 'Anmelden')
-      : mode === 'sign-up'
-      ? tr('Create Company Workspace', 'Créer un espace entreprise', 'Crear espacio de empresa', 'Unternehmensbereich erstellen')
-      : mode === 'forgot-password'
+    effectiveMode === 'login'
+      ? tr('Sign in', 'Connexion', 'Iniciar sesión', 'Anmelden')
+      : effectiveMode === 'sign-up'
+      ? tr('Create Company Workspace', 'Créer une nouvelle entreprise', 'Crear nueva empresa', 'Neues Unternehmen erstellen')
+      : effectiveMode === 'forgot-password'
       ? tr('Forgot Password', 'Mot de passe oublié', 'Recuperar contraseña', 'Passwort vergessen')
-      : mode === '2FA'
-      ? tr('Two-Factor Verification', 'Double authentification (2FA)', 'Verificación 2FA', 'Zwei-Faktor-Prüfung')
-      : tr('Set Password', 'Définir le mot de passe', 'Definir contraseña', 'Passwort festlegen');
+      : mustChange
+      ? tr('Password Change Required', 'Changement de mot de passe obligatoire', 'Cambio de contraseña obligatorio', 'Passwortänderung erforderlich')
+      : tr('Change Password', 'Changer le mot de passe', 'Cambiar contraseña', 'Passwort ändern');
+
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
-
-    if (mode === '2FA') {
-      if (code2fa.trim().length < 6) {
-        setErrorMsg(tr('Enter the 6-digit verification code.', 'Saisissez le code à 6 chiffres.', 'Ingresa el código de 6 dígitos.', '6-stelligen Code eingeben.'));
-        return;
-      }
-      showToast(
-        tr(
-          'Simulation only: two-factor verification is not validated by the server.',
-          'Action simulée : la double authentification n’est pas encore vérifiée côté serveur.',
-          'Simulación: la verificación 2FA aún no se valida en el servidor.',
-          'Simulation: 2FA wird noch nicht serverseitig geprüft.'
-        ),
-        'warning'
-      );
-      navigate('/dashboard/ecommerce');
-      return;
-    }
-
-    if (mode === 'forgot-password') {
-      if (!email.trim()) {
-        setErrorMsg(tr('Please enter your email address.', 'Veuillez saisir votre adresse e-mail.', 'Ingresa tu correo electrónico.', 'Bitte E-Mail eingeben.'));
-        return;
-      }
-      showToast(
-        tr(
-          'Simulation only: no reset email was sent. Ask an administrator to reset your password.',
-          'Action simulée : aucun e-mail n’a été envoyé. Demandez à un administrateur de réinitialiser votre mot de passe.',
-          'Simulación: no se envió ningún correo. Pide a un administrador que restablezca tu contraseña.',
-          'Simulation: Keine E-Mail gesendet. Bitte wenden Sie sich an einen Administrator.'
-        ),
-        'warning'
-      );
-      navigate('/authentication/default/jwt/login');
-      return;
-    }
-
     if (submitting) return;
+    resetErrors();
+
+    const nextFieldErrors: Record<string, string> = {};
+
+    if (effectiveMode === 'sign-up') {
+      if (name.trim().length < 2) {
+        nextFieldErrors.name = tr(
+          'Enter your full name (at least 2 characters).',
+          'Saisissez votre nom complet (au moins 2 caractères).',
+          'Ingresa tu nombre completo (mín. 2 caracteres).',
+          'Bitte Ihren vollständigen Namen eingeben (mind. 2 Zeichen).'
+        );
+      }
+      if (companyName.trim().length < 2) {
+        nextFieldErrors.companyName = tr(
+          'Enter your company name (at least 2 characters).',
+          'Saisissez le nom de l’entreprise (au moins 2 caractères).',
+          'Ingresa el nombre de la empresa (mín. 2 caracteres).',
+          'Bitte Firmennamen eingeben (mind. 2 Zeichen).'
+        );
+      }
+      if (!emailPattern.test(email.trim())) {
+        nextFieldErrors.email = tr(
+          'Enter a valid email address.',
+          'Saisissez une adresse e-mail valide.',
+          'Ingresa un correo electrónico válido.',
+          'Bitte eine gültige E-Mail-Adresse eingeben.'
+        );
+      }
+      if (password.length < 8) {
+        nextFieldErrors.password = tr(
+          'Password must be at least 8 characters.',
+          'Le mot de passe doit contenir au moins 8 caractères.',
+          'La contraseña debe tener al menos 8 caracteres.',
+          'Das Passwort muss mindestens 8 Zeichen lang sein.'
+        );
+      }
+    } else if (effectiveMode === 'set-password') {
+      if (!isAuthenticated) {
+        const msg = tr('Please sign in first to update your password.', 'Veuillez d’abord vous connecter pour modifier votre mot de passe.', 'Inicia sesión primero.', 'Bitte zuerst anmelden.');
+        setErrorMsg(msg);
+        showToast(msg, 'warning');
+        return;
+      }
+      if (!currentPassword) {
+        nextFieldErrors.currentPassword = tr(
+          'Enter your current password.',
+          'Saisissez votre ancien mot de passe.',
+          'Ingresa tu contraseña actual.',
+          'Bitte aktuelles Passwort eingeben.'
+        );
+      }
+      if (newPassword.length < 8) {
+        nextFieldErrors.newPassword = tr(
+          'New password must be at least 8 characters.',
+          'Le nouveau mot de passe doit contenir au moins 8 caractères.',
+          'La nueva contraseña debe tener al menos 8 caracteres.',
+          'Das neue Passwort muss mindestens 8 Zeichen lang sein.'
+        );
+      } else if (currentPassword && newPassword === currentPassword) {
+        nextFieldErrors.newPassword = tr(
+          'New password must differ from your current password.',
+          'Le nouveau mot de passe doit être différent de l’ancien.',
+          'La nueva contraseña debe ser diferente a la actual.',
+          'Das neue Passwort muss sich vom alten unterscheiden.'
+        );
+      }
+      if (!confirmPassword) {
+        nextFieldErrors.confirmPassword = tr(
+          'Please confirm your new password.',
+          'Confirmez votre nouveau mot de passe.',
+          'Confirma tu nueva contraseña.',
+          'Bitte neues Passwort bestätigen.'
+        );
+      } else if (newPassword && confirmPassword !== newPassword) {
+        nextFieldErrors.confirmPassword = tr(
+          'The two new passwords do not match.',
+          'Les deux nouveaux mots de passe ne correspondent pas.',
+          'Las dos contraseñas nuevas no coinciden.',
+          'Die beiden neuen Passwörter stimmen nicht überein.'
+        );
+      }
+    } else {
+      // login
+      if (!emailPattern.test(email.trim())) {
+        nextFieldErrors.email = tr(
+          'Enter a valid email address.',
+          'Saisissez une adresse e-mail valide.',
+          'Ingresa un correo electrónico válido.',
+          'Bitte eine gültige E-Mail-Adresse eingeben.'
+        );
+      }
+      if (!password) {
+        nextFieldErrors.password = tr(
+          'Enter your password.',
+          'Saisissez votre mot de passe.',
+          'Ingresa tu contraseña.',
+          'Bitte Ihr Passwort eingeben.'
+        );
+      }
+    }
+
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setFieldErrors(nextFieldErrors);
+      return;
+    }
+
     setSubmitting(true);
     let toastId = '';
     try {
-      if (mode === 'sign-up') {
+      if (effectiveMode === 'sign-up') {
         toastId = showToast(
           tr('Creating company workspace...', 'Création de l’espace entreprise en cours...', 'Creando espacio de empresa...', 'Arbeitsbereich wird erstellt...'),
           'loading'
@@ -531,7 +669,11 @@ export function AuthPage({ mode }: { mode: string }) {
             res.error || tr('Unable to create account.', 'Impossible de créer le compte.', 'No se pudo crear la cuenta.', 'Konto konnte nicht erstellt werden.'),
             settings.language
           );
-          setErrorMsg(safeErr);
+          if (res.status === 409) {
+            setFieldErrors({ email: safeErr });
+          } else {
+            setErrorMsg(safeErr);
+          }
           showToast(safeErr, 'error', { id: toastId });
           return;
         }
@@ -545,37 +687,46 @@ export function AuthPage({ mode }: { mode: string }) {
           'success',
           { id: toastId }
         );
-        navigate('/dashboard/stock');
+        navigateToFirstAllowedPage(res.user?.permissions);
         return;
       }
 
-      if (mode === 'set-password') {
-        if (!isAuthenticated) {
-          const msg = tr('Please sign in first to update your password.', 'Veuillez d’abord vous connecter pour modifier le mot de passe.', 'Inicia sesión primero.', 'Bitte zuerst anmelden.');
-          setErrorMsg(msg);
-          showToast(msg, 'warning');
-          return;
-        }
+      if (effectiveMode === 'set-password') {
         toastId = showToast(
           tr('Updating password...', 'Mise à jour du mot de passe en cours...', 'Actualizando contraseña...', 'Passwort wird aktualisiert...'),
           'loading'
         );
-        const res = await changePassword(password);
+        const res = await changePassword({
+          currentPassword,
+          newPassword,
+          confirmPassword,
+        });
         if (!res.ok) {
           const safeErr = formatUserErrorMessage(
             res.error || tr('Unable to update password.', 'Impossible de modifier le mot de passe.', 'No se pudo actualizar.', 'Passwort konnte nicht geändert werden.'),
             settings.language
           );
-          setErrorMsg(safeErr);
+          if (/ancien|actuel|current/i.test(safeErr)) {
+            setFieldErrors({ currentPassword: safeErr });
+          } else if (/identique|correspondent|match/i.test(safeErr)) {
+            setFieldErrors({ confirmPassword: safeErr });
+          } else if (/différent|8 caractères|length/i.test(safeErr)) {
+            setFieldErrors({ newPassword: safeErr });
+          } else {
+            setErrorMsg(safeErr);
+          }
           showToast(safeErr, 'error', { id: toastId });
           return;
         }
         showToast(
-          tr('Password updated and confirmed by the server.', 'Mot de passe mis à jour avec succès.', 'Contraseña actualizada correctamente.', 'Passwort erfolgreich aktualisiert.'),
+          tr('Password updated successfully.', 'Mot de passe mis à jour avec succès.', 'Contraseña actualizada correctamente.', 'Passwort erfolgreich aktualisiert.'),
           'success',
           { id: toastId }
         );
-        navigate('/dashboard/ecommerce');
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        navigateToFirstAllowedPage(res.user?.permissions);
         return;
       }
 
@@ -590,152 +741,475 @@ export function AuthPage({ mode }: { mode: string }) {
           res.error || tr('Invalid email or password.', 'E-mail ou mot de passe incorrect.', 'Correo o contraseña incorrectos.', 'Ungültige E-Mail oder Passwort.'),
           settings.language
         );
-        setErrorMsg(safeErr);
+        if (res.code === 'ACCOUNT_LOCKED' || res.code === 'ACCOUNT_DISABLED') {
+          setErrorMsg(safeErr);
+        } else {
+          setFieldErrors({ password: safeErr });
+        }
         showToast(safeErr, 'error', { id: toastId });
         return;
       }
+
+      if (res.user?.mustChangePassword) {
+        showToast(
+          tr(
+            'Please choose a new password to activate your account.',
+            'Veuillez choisir un nouveau mot de passe pour accéder à votre espace.',
+            'Elige una nueva contraseña para continuar.',
+            'Bitte wählen Sie ein neues Passwort, um fortzufahren.'
+          ),
+          'warning',
+          { id: toastId }
+        );
+        navigate('/authentication/default/jwt/set-password');
+        return;
+      }
+
       showToast(
-        tr('Signed in to your company workspace.', 'Connexion réussie. Bienvenue dans votre espace entreprise.', 'Sesión iniciada correctamente.', 'Erfolgreich im Unternehmensbereich angemeldet.'),
+        tr(
+          `Signed in to ${res.user?.companyName || 'your workspace'}.`,
+          `Connecté à ${res.user?.companyName || 'votre entreprise'}.`,
+          `Conectado a ${res.user?.companyName || 'tu espacio'}.`,
+          `Angemeldet bei ${res.user?.companyName || 'Ihrem Unternehmen'}.`
+        ),
         'success',
         { id: toastId }
       );
-      navigate('/dashboard/stock');
+      navigateToFirstAllowedPage(res.user?.permissions);
     } finally {
       setSubmitting(false);
     }
   };
 
+  if (effectiveMode === 'forgot-password') {
+    return (
+      <div className="min-h-dvh flex items-center justify-center p-4 sm:p-6 bg-[var(--aurora-surface-subtle)]">
+        <div className="w-full max-w-md rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-6 sm:p-8 space-y-6 shadow-sm">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 text-lg font-bold text-[var(--aurora-primary)]">
+              <ShieldCheck className="w-5 h-5" /> mupikou
+            </div>
+            <h1 className="text-xl font-bold pt-2">{modeLabel}</h1>
+          </div>
+          <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/70 dark:border-blue-800 dark:bg-blue-900/20 text-sm text-slate-700 dark:text-slate-200 space-y-1.5">
+            <div className="font-semibold flex items-center gap-2">
+              <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              {tr('Contact your administrator', 'Contactez votre administrateur', 'Contacta a tu administrador', 'Kontaktieren Sie Ihren Administrator')}
+            </div>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              {tr(
+                'Password resets are managed by your company administrator. Once reset, you will receive a temporary password and be asked to choose a new one at login.',
+                'La réinitialisation des mots de passe est gérée par l’administrateur de votre entreprise. Il vous fournira un mot de passe temporaire et vous pourrez choisir un nouveau mot de passe à la connexion.',
+                'Tu administrador gestiona el restablecimiento de contraseñas y te entregará una clave temporal.',
+                'Ihr Administrator verwaltet Passwort-Resets und stellt Ihnen ein temporäres Passwort bereit.'
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              resetErrors();
+              navigate('/authentication/default/jwt/login');
+            }}
+            className="w-full min-h-[44px] py-2.5 rounded-xl bg-[var(--aurora-primary)] text-white text-sm font-semibold"
+          >
+            {tr('Back to sign in', 'Retour à la connexion', 'Volver a iniciar sesión', 'Zurück zur Anmeldung')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen flex items-center justify-center p-6 bg-[var(--aurora-surface-subtle)]">
-      <div className="w-full max-w-md rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-8 space-y-6 shadow-sm">
-        <div className="space-y-1">
+    <div className="min-h-dvh flex items-center justify-center p-4 sm:p-6 bg-[var(--aurora-surface-subtle)]">
+      <div className="w-full max-w-md rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-6 sm:p-8 space-y-6 shadow-sm">
+        <div className="space-y-1.5">
           <div className="flex items-center gap-2 text-lg font-bold text-[var(--aurora-primary)]">
             <ShieldCheck className="w-5 h-5" /> mupikou
           </div>
           <h1 className="text-xl font-bold pt-2">{modeLabel}</h1>
-          <p className="text-xs text-slate-500">
-            {mode === 'sign-up'
-              ? tr('Create an isolated cloud workspace for your company', 'Créez un espace cloud isolé pour votre entreprise', 'Crea un espacio aislado para tu empresa', 'Isolierten Cloud-Arbeitsbereich erstellen')
-              : tr('Enter your company credentials to synchronize securely', 'Saisissez vos identifiants d’entreprise pour synchroniser', 'Ingresa tus credenciales para sincronizar', 'Zugangsdaten eingeben')}
+          <p className="text-xs sm:text-sm text-slate-500">
+            {effectiveMode === 'sign-up'
+              ? tr('Create an isolated workspace for your company.', 'Créez un espace isolé pour votre entreprise.', 'Crea un espacio aislado para tu empresa.', 'Erstellen Sie einen isolierten Bereich für Ihr Unternehmen.')
+              : effectiveMode === 'set-password'
+              ? tr(
+                  'Enter your current password and choose a new password.',
+                  'Saisissez votre ancien mot de passe puis le nouveau deux fois.',
+                  'Ingresa tu contraseña actual y la nueva dos veces.',
+                  'Aktuelles Passwort und das neue Passwort zweimal eingeben.'
+                )
+              : tr(
+                  'Employee? Use the access provided by your administrator.',
+                  'Employé ? Utilisez l\'accès fourni par votre administrateur.',
+                  '¿Empleado? Usa el acceso proporcionado por tu administrador.',
+                  'Mitarbeiter? Nutzen Sie die Zugangsdaten Ihres Administrators.'
+                )}
           </p>
         </div>
 
+        {effectiveMode === 'set-password' && mustChange && (
+          <div
+            role="status"
+            className="p-3 rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-xs font-medium"
+          >
+            {tr(
+              'You must change your temporary password before accessing the application.',
+              'Pour sécuriser votre compte, vous devez remplacer votre mot de passe temporaire avant d’accéder à l’application.',
+              'Debes cambiar tu contraseña temporal antes de continuar.',
+              'Bitte ändern Sie Ihr temporäres Passwort, bevor Sie fortfahren.'
+            )}
+          </div>
+        )}
+
         {errorMsg && (
-          <div role="alert" className="p-3 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium">
+          <div
+            role="alert"
+            className="p-3 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium"
+          >
             {errorMsg}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {mode === 'sign-up' && (
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          {effectiveMode === 'sign-up' && (
             <>
               <div>
-                <label className="block text-xs font-semibold mb-1">{tr('Full Name', 'Nom complet', 'Nombre completo', 'Vollständiger Name')}</label>
+                <label htmlFor="auth-name" className="block text-xs font-semibold mb-1.5">
+                  {tr('Full Name', 'Nom complet', 'Nombre completo', 'Vollständiger Name')}
+                </label>
                 <input
+                  id="auth-name"
+                  name="name"
                   type="text"
-                  required
-                  minLength={2}
+                  autoComplete="name"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  aria-invalid={Boolean(fieldErrors.name)}
+                  aria-describedby={fieldErrors.name ? 'auth-name-error' : undefined}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    clearFieldError('name');
+                  }}
                   placeholder="ex. Kofi Mensah"
-                  className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-transparent text-sm"
+                  className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-lg border bg-transparent text-base sm:text-sm outline-none focus:ring-2 focus:ring-[var(--aurora-primary)]/30 ${
+                    fieldErrors.name ? 'border-rose-400 dark:border-rose-600' : 'border-[var(--aurora-border)]'
+                  }`}
                 />
+                {fieldErrors.name && (
+                  <p id="auth-name-error" role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400 font-medium">
+                    {fieldErrors.name}
+                  </p>
+                )}
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">{tr('Company Name', 'Nom de l’entreprise', 'Nombre de la empresa', 'Firmenname')}</label>
+                <label htmlFor="auth-company" className="block text-xs font-semibold mb-1.5">
+                  {tr('Company Name', 'Nom de l’entreprise', 'Nombre de la empresa', 'Firmenname')}
+                </label>
                 <input
+                  id="auth-company"
+                  name="organization"
                   type="text"
-                  required
-                  minLength={2}
+                  autoComplete="organization"
                   value={companyName}
-                  onChange={(e) => setCompanyName(e.target.value)}
+                  aria-invalid={Boolean(fieldErrors.companyName)}
+                  aria-describedby={fieldErrors.companyName ? 'auth-company-error' : undefined}
+                  onChange={(e) => {
+                    setCompanyName(e.target.value);
+                    clearFieldError('companyName');
+                  }}
                   placeholder="ex. Wanzcorporation SARL"
-                  className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-transparent text-sm"
+                  className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-lg border bg-transparent text-base sm:text-sm outline-none focus:ring-2 focus:ring-[var(--aurora-primary)]/30 ${
+                    fieldErrors.companyName ? 'border-rose-400 dark:border-rose-600' : 'border-[var(--aurora-border)]'
+                  }`}
                 />
+                {fieldErrors.companyName && (
+                  <p id="auth-company-error" role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400 font-medium">
+                    {fieldErrors.companyName}
+                  </p>
+                )}
               </div>
             </>
           )}
-          {mode !== '2FA' && mode !== 'set-password' && (
-            <div>
-              <label className="block text-xs font-semibold mb-1">{tr('Email', 'Adresse e-mail', 'Correo electrónico', 'E-Mail')}</label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="vous@entreprise.com"
-                className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-transparent text-sm"
-              />
-            </div>
+
+          {(effectiveMode === 'login' || effectiveMode === 'sign-up') && (
+            <>
+              <div>
+                <label htmlFor="auth-email" className="block text-xs font-semibold mb-1.5">
+                  {tr('Email', 'Adresse e-mail', 'Correo electrónico', 'E-Mail')}
+                </label>
+                <input
+                  id="auth-email"
+                  name="email"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  value={email}
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  aria-describedby={fieldErrors.email ? 'auth-email-error' : undefined}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    clearFieldError('email');
+                    setErrorMsg(null);
+                  }}
+                  placeholder="vous@entreprise.com"
+                  className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-lg border bg-transparent text-base sm:text-sm outline-none focus:ring-2 focus:ring-[var(--aurora-primary)]/30 ${
+                    fieldErrors.email ? 'border-rose-400 dark:border-rose-600' : 'border-[var(--aurora-border)]'
+                  }`}
+                />
+                {fieldErrors.email && (
+                  <p id="auth-email-error" role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400 font-medium">
+                    {fieldErrors.email}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="auth-password" className="block text-xs font-semibold mb-1.5">
+                  {effectiveMode === 'sign-up'
+                    ? tr('Password (min. 8 characters)', 'Mot de passe (min. 8 caractères)', 'Contraseña (mín. 8 caracteres)', 'Passwort (min. 8 Zeichen)')
+                    : tr('Password', 'Mot de passe', 'Contraseña', 'Passwort')}
+                </label>
+                <div className="relative">
+                  <input
+                    id="auth-password"
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={effectiveMode === 'sign-up' ? 'new-password' : 'current-password'}
+                    value={password}
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={fieldErrors.password ? 'auth-password-error' : undefined}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      clearFieldError('password');
+                      setErrorMsg(null);
+                    }}
+                    placeholder="••••••••"
+                    className={`w-full min-h-[44px] pl-3.5 pr-11 py-2.5 rounded-lg border bg-transparent text-base sm:text-sm outline-none focus:ring-2 focus:ring-[var(--aurora-primary)]/30 ${
+                      fieldErrors.password ? 'border-rose-400 dark:border-rose-600' : 'border-[var(--aurora-border)]'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? tr('Hide password', 'Masquer le mot de passe') : tr('Show password', 'Afficher le mot de passe')}
+                    aria-pressed={showPassword}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-md text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {fieldErrors.password && (
+                  <p id="auth-password-error" role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400 font-medium">
+                    {fieldErrors.password}
+                  </p>
+                )}
+              </div>
+            </>
           )}
-          {(mode === 'login' || mode === 'sign-up' || mode === 'set-password') && (
-            <div>
-              <label className="block text-xs font-semibold mb-1">{tr('Password (min. 8 characters)', 'Mot de passe (min. 8 caractères)', 'Contraseña (mín. 8 caracteres)', 'Passwort (min. 8 Zeichen)')}</label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-transparent text-sm"
-              />
-            </div>
+
+          {effectiveMode === 'set-password' && (
+            <>
+              <div>
+                <label htmlFor="auth-current-password" className="block text-xs font-semibold mb-1.5">
+                  {tr('Current password', 'Ancien mot de passe', 'Contraseña actual', 'Aktuelles Passwort')}
+                </label>
+                <div className="relative">
+                  <input
+                    id="auth-current-password"
+                    name="currentPassword"
+                    type={showCurrentPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    aria-invalid={Boolean(fieldErrors.currentPassword)}
+                    aria-describedby={fieldErrors.currentPassword ? 'auth-current-password-error' : undefined}
+                    onChange={(e) => {
+                      setCurrentPassword(e.target.value);
+                      clearFieldError('currentPassword');
+                    }}
+                    placeholder="••••••••"
+                    className={`w-full min-h-[44px] pl-3.5 pr-11 py-2.5 rounded-lg border bg-transparent text-base sm:text-sm outline-none focus:ring-2 focus:ring-[var(--aurora-primary)]/30 ${
+                      fieldErrors.currentPassword ? 'border-rose-400 dark:border-rose-600' : 'border-[var(--aurora-border)]'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCurrentPassword((v) => !v)}
+                    aria-label={showCurrentPassword ? tr('Hide password', 'Masquer le mot de passe') : tr('Show password', 'Afficher le mot de passe')}
+                    aria-pressed={showCurrentPassword}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-md text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {fieldErrors.currentPassword && (
+                  <p id="auth-current-password-error" role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400 font-medium">
+                    {fieldErrors.currentPassword}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="auth-new-password" className="block text-xs font-semibold mb-1.5">
+                  {tr('New password (min. 8 characters)', 'Nouveau mot de passe (min. 8 caractères)', 'Nueva contraseña (mín. 8 caracteres)', 'Neues Passwort (min. 8 Zeichen)')}
+                </label>
+                <div className="relative">
+                  <input
+                    id="auth-new-password"
+                    name="newPassword"
+                    type={showNewPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    aria-invalid={Boolean(fieldErrors.newPassword)}
+                    aria-describedby={fieldErrors.newPassword ? 'auth-new-password-error' : undefined}
+                    onChange={(e) => {
+                      setNewPassword(e.target.value);
+                      clearFieldError('newPassword');
+                    }}
+                    placeholder="••••••••"
+                    className={`w-full min-h-[44px] pl-3.5 pr-11 py-2.5 rounded-lg border bg-transparent text-base sm:text-sm outline-none focus:ring-2 focus:ring-[var(--aurora-primary)]/30 ${
+                      fieldErrors.newPassword ? 'border-rose-400 dark:border-rose-600' : 'border-[var(--aurora-border)]'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((v) => !v)}
+                    aria-label={showNewPassword ? tr('Hide password', 'Masquer le mot de passe') : tr('Show password', 'Afficher le mot de passe')}
+                    aria-pressed={showNewPassword}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-md text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {fieldErrors.newPassword && (
+                  <p id="auth-new-password-error" role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400 font-medium">
+                    {fieldErrors.newPassword}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="auth-confirm-password" className="block text-xs font-semibold mb-1.5">
+                  {tr('Confirm new password', 'Confirmer le nouveau mot de passe', 'Confirmar nueva contraseña', 'Neues Passwort bestätigen')}
+                </label>
+                <div className="relative">
+                  <input
+                    id="auth-confirm-password"
+                    name="confirmPassword"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                    aria-describedby={fieldErrors.confirmPassword ? 'auth-confirm-password-error' : undefined}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      clearFieldError('confirmPassword');
+                    }}
+                    placeholder="••••••••"
+                    className={`w-full min-h-[44px] pl-3.5 pr-11 py-2.5 rounded-lg border bg-transparent text-base sm:text-sm outline-none focus:ring-2 focus:ring-[var(--aurora-primary)]/30 ${
+                      fieldErrors.confirmPassword ? 'border-rose-400 dark:border-rose-600' : 'border-[var(--aurora-border)]'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((v) => !v)}
+                    aria-label={showConfirmPassword ? tr('Hide password', 'Masquer le mot de passe') : tr('Show password', 'Afficher le mot de passe')}
+                    aria-pressed={showConfirmPassword}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 rounded-md text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {fieldErrors.confirmPassword && (
+                  <p id="auth-confirm-password-error" role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-400 font-medium">
+                    {fieldErrors.confirmPassword}
+                  </p>
+                )}
+              </div>
+            </>
           )}
-          {mode === '2FA' && (
-            <div>
-              <label className="block text-xs font-semibold mb-1">{tr('6-Digit Verification Code', 'Code de vérification à 6 chiffres', 'Código de verificación (6 dígitos)', '6-stelliger Bestätigungscode')}</label>
-              <input
-                type="text"
-                required
-                value={code2fa}
-                onChange={(e) => setCode2fa(e.target.value)}
-                placeholder="482910"
-                className="w-full px-3.5 py-2 rounded-lg border border-[var(--aurora-border)] bg-transparent text-sm font-mono-num tracking-widest"
-              />
-            </div>
+
+          {effectiveMode === 'login' && (
+            <p className="text-xs text-slate-500 text-right">
+              {tr('Forgot password?', 'Mot de passe oublié ?')}{' '}
+              <span className="font-medium text-slate-700 dark:text-slate-300">
+                {tr('Contact your administrator', 'Contactez votre administrateur')}
+              </span>
+            </p>
           )}
+
           <button
             type="submit"
             disabled={submitting}
-            className="w-full py-2.5 rounded-xl bg-[var(--aurora-primary)] text-white text-xs font-semibold disabled:opacity-60"
+            className="w-full min-h-[44px] py-2.5 rounded-xl bg-[var(--aurora-primary)] text-white text-sm font-semibold disabled:opacity-60 transition-opacity"
           >
             {submitting
-              ? tr('Authenticating...', 'Authentification...', 'Autenticando...', 'Wird angemeldet...')
-              : mode === 'sign-up'
-              ? tr('Create Company Workspace', 'Créer l’espace entreprise', 'Crear espacio', 'Arbeitsbereich erstellen')
-              : tr('Continue to Dashboard', 'Continuer vers le tableau de bord', 'Continuar al panel', 'Weiter zum Dashboard')}
+              ? tr('Please wait...', 'Validation en cours...', 'Validando...', 'Bitte warten...')
+              : effectiveMode === 'sign-up'
+              ? tr('Create new company', 'Créer la nouvelle entreprise', 'Crear nueva empresa', 'Neues Unternehmen erstellen')
+              : effectiveMode === 'set-password'
+              ? tr('Save new password', 'Enregistrer le nouveau mot de passe', 'Guardar nueva contraseña', 'Neues Passwort speichern')
+              : tr('Sign in', 'Se connecter', 'Iniciar sesión', 'Anmelden')}
           </button>
         </form>
 
-        <div className="flex items-center justify-between text-xs text-[var(--aurora-primary)]">
-          {mode === 'sign-up' ? (
+        {effectiveMode === 'login' && (
+          <div className="pt-4 border-t border-[var(--aurora-border)] space-y-2.5">
+            <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400 text-center">
+              {tr('New company?', 'Nouvelle entreprise ?', '¿Nueva empresa?', 'Neues Unternehmen?')}
+            </div>
             <button
               type="button"
               onClick={() => {
-                setErrorMsg(null);
+                resetErrors();
+                navigate('/authentication/default/jwt/sign-up');
+              }}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <Building2 className="w-4 h-4 text-[var(--aurora-primary)]" />
+              {tr('Create a new company', 'Créer une nouvelle entreprise', 'Crear una nueva empresa', 'Neues Unternehmen erstellen')}
+            </button>
+          </div>
+        )}
+
+        {effectiveMode === 'sign-up' && (
+          <div className="pt-3 border-t border-[var(--aurora-border)] text-center">
+            <button
+              type="button"
+              onClick={() => {
+                resetErrors();
                 navigate('/authentication/default/jwt/login');
               }}
-              className="hover:underline"
+              className="text-xs font-semibold text-[var(--aurora-primary)] hover:underline min-h-[36px]"
             >
               {tr('Already have an account? Sign in', 'Déjà inscrit ? Se connecter', '¿Ya tienes cuenta? Inicia sesión', 'Bereits ein Konto? Anmelden')}
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMsg(null);
-                navigate('/authentication/default/jwt/sign-up');
-              }}
-              className="hover:underline"
-            >
-              {tr('Create account', 'Créer un compte', 'Crear cuenta', 'Konto erstellen')}
-            </button>
-          )}
-          <button type="button" onClick={() => navigate('/dashboard/ecommerce')} className="hover:underline">
-            {tr('Return to app', 'Retour à l’application', 'Volver a la app', 'Zurück zur App')}
-          </button>
-        </div>
+          </div>
+        )}
+
+        {effectiveMode === 'set-password' && (
+          <div className="pt-3 border-t border-[var(--aurora-border)] flex items-center justify-between gap-2 text-xs">
+            {mustChange ? (
+              <button
+                type="button"
+                onClick={() => {
+                  logoutCompany();
+                  navigate('/authentication/default/jwt/login');
+                }}
+                className="inline-flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400 hover:underline min-h-[36px]"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                {tr('Sign out', 'Se déconnecter', 'Cerrar sesión', 'Abmelden')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => navigateToFirstAllowedPage(authUser?.permissions)}
+                className="font-semibold text-[var(--aurora-primary)] hover:underline min-h-[36px]"
+              >
+                {tr('Back to app', 'Retour à l’application', 'Volver a la app', 'Zurück zur App')}
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="pt-3 border-t border-[var(--aurora-border)] text-center text-[11px] text-slate-500">
           Mupikou · {tr('Created by', 'Créé par', 'Creado por', 'Erstellt von')}{' '}

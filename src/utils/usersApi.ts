@@ -6,6 +6,7 @@ export interface CompanyUserItem {
   role: 'owner' | 'member';
   rbacRoleId: string;
   actif: boolean;
+  mustChangePassword?: boolean;
   createdAt: string;
 }
 

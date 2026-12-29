@@ -24,6 +24,7 @@ export interface CompanyUserRecord {
   role: 'owner' | 'member';
   rbacRoleId: string;
   actif: boolean;
+  mustChangePassword: boolean;
   createdAt: string;
 }
 
@@ -39,6 +40,7 @@ function mapDbUserRow(row: {
   role: string;
   rbac_role_id: string | null;
   actif: boolean | null;
+  doit_changer_mdp?: boolean | null;
   created_at: string | Date | null;
 }): CompanyUserRecord {
   const role: 'owner' | 'member' = row.role === 'member' ? 'member' : 'owner';
@@ -56,11 +58,14 @@ function mapDbUserRow(row: {
     role,
     rbacRoleId,
     actif: row.actif !== false,
+    mustChangePassword: row.doit_changer_mdp === true,
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
   };
 }
 
-function mapMemoryUser(u: AuthUserPublic & { actif: boolean; createdAt: string }): CompanyUserRecord {
+function mapMemoryUser(
+  u: AuthUserPublic & { actif: boolean; mustChangePassword?: boolean; createdAt: string }
+): CompanyUserRecord {
   return {
     id: u.id,
     email: u.email,
@@ -69,6 +74,7 @@ function mapMemoryUser(u: AuthUserPublic & { actif: boolean; createdAt: string }
     role: u.role,
     rbacRoleId: u.role === 'owner' ? 'role_admin' : u.rbacRoleId,
     actif: u.actif !== false,
+    mustChangePassword: u.mustChangePassword === true,
     createdAt: u.createdAt,
   };
 }
@@ -100,7 +106,7 @@ export async function listCompanyUsers(
         };
       }
       const rows = (await sql`
-        SELECT id, email, name, company_id, role, rbac_role_id, actif, created_at
+        SELECT id, email, name, company_id, role, rbac_role_id, actif, doit_changer_mdp, created_at
         FROM mupikou_users
         WHERE company_id = ${claims.companyId}
         ORDER BY (CASE WHEN role = 'owner' THEN 0 ELSE 1 END), created_at ASC
@@ -112,6 +118,7 @@ export async function listCompanyUsers(
         role: string;
         rbac_role_id: string | null;
         actif: boolean | null;
+        doit_changer_mdp: boolean | null;
         created_at: string | Date | null;
       }>;
       return {
@@ -207,9 +214,9 @@ export async function createCompanyMember(
       }
 
       const inserted = (await sql`
-        INSERT INTO mupikou_users (id, email, name, password_hash, company_id, role, rbac_role_id, actif)
-        VALUES (${userId}, ${email}, ${name}, ${passwordHash}, ${claims.companyId}, 'member', ${rbacRoleId}, TRUE)
-        RETURNING id, email, name, company_id, role, rbac_role_id, actif, created_at
+        INSERT INTO mupikou_users (id, email, name, password_hash, company_id, role, rbac_role_id, actif, doit_changer_mdp, failed_login_attempts, locked_until)
+        VALUES (${userId}, ${email}, ${name}, ${passwordHash}, ${claims.companyId}, 'member', ${rbacRoleId}, TRUE, TRUE, 0, NULL)
+        RETURNING id, email, name, company_id, role, rbac_role_id, actif, doit_changer_mdp, created_at
       `) as Array<{
         id: string;
         email: string;
@@ -218,6 +225,7 @@ export async function createCompanyMember(
         role: string;
         rbac_role_id: string | null;
         actif: boolean | null;
+        doit_changer_mdp: boolean | null;
         created_at: string | Date | null;
       }>;
 
@@ -261,6 +269,9 @@ export async function createCompanyMember(
     role: 'member',
     rbacRoleId,
     actif: true,
+    mustChangePassword: true,
+    failedLoginAttempts: 0,
+    lockedUntil: null,
     passwordHash,
     createdAt,
   });
@@ -277,6 +288,7 @@ export async function createCompanyMember(
         role: 'member',
         rbacRoleId,
         actif: true,
+        mustChangePassword: true,
         createdAt,
       },
     },
@@ -373,7 +385,7 @@ export async function updateCompanyMember(
         };
       }
       const existingRows = (await sql`
-        SELECT id, email, name, company_id, role, rbac_role_id, actif, created_at
+        SELECT id, email, name, company_id, role, rbac_role_id, actif, doit_changer_mdp, created_at
         FROM mupikou_users
         WHERE id = ${targetUserId}
           AND company_id = ${claims.companyId}
@@ -386,6 +398,7 @@ export async function updateCompanyMember(
         role: string;
         rbac_role_id: string | null;
         actif: boolean | null;
+        doit_changer_mdp: boolean | null;
         created_at: string | Date | null;
       }>;
 
@@ -419,11 +432,14 @@ export async function updateCompanyMember(
             UPDATE mupikou_users
             SET rbac_role_id = ${finalRoleId},
                 actif = ${finalActif},
-                password_hash = ${nextPasswordHash}
+                password_hash = ${nextPasswordHash},
+                doit_changer_mdp = TRUE,
+                failed_login_attempts = 0,
+                locked_until = NULL
             WHERE id = ${targetUserId}
               AND company_id = ${claims.companyId}
               AND role <> 'owner'
-            RETURNING id, email, name, company_id, role, rbac_role_id, actif, created_at
+            RETURNING id, email, name, company_id, role, rbac_role_id, actif, doit_changer_mdp, created_at
           `) as typeof existingRows)
         : ((await sql`
             UPDATE mupikou_users
@@ -432,7 +448,7 @@ export async function updateCompanyMember(
             WHERE id = ${targetUserId}
               AND company_id = ${claims.companyId}
               AND role <> 'owner'
-            RETURNING id, email, name, company_id, role, rbac_role_id, actif, created_at
+            RETURNING id, email, name, company_id, role, rbac_role_id, actif, doit_changer_mdp, created_at
           `) as typeof existingRows);
 
       if (updatedRows.length === 0) {
@@ -475,7 +491,12 @@ export async function updateCompanyMember(
 
   if (nextRoleId !== undefined) target.rbacRoleId = nextRoleId;
   if (nextActif !== undefined) target.actif = nextActif;
-  if (nextPasswordHash !== undefined) target.passwordHash = nextPasswordHash;
+  if (nextPasswordHash !== undefined) {
+    target.passwordHash = nextPasswordHash;
+    target.mustChangePassword = true;
+    target.failedLoginAttempts = 0;
+    target.lockedUntil = null;
+  }
   saveMemoryUser(target);
 
   return { ok: true, status: 200, data: { item: mapMemoryUser(target) } };
