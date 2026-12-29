@@ -2,6 +2,7 @@ import React from 'react';
 import { AuroraProvider, useAurora } from './context/AuroraContext';
 import { AuroraShell } from './components/shell/AuroraShell';
 import { ToastViewport } from './components/shell/ToastViewport';
+import { PwaStatusBanner } from './components/shell/PwaUpdateBanner';
 import { RouteGuard } from './components/auth/Can';
 import { getFirstAuthorizedPath, getRequiredModuleForPath } from './utils/rbac';
 import { EcommerceDashboard } from './pages/dashboards/EcommerceDashboard';
@@ -222,6 +223,7 @@ export default function App() {
   return (
     <AuroraProvider>
       <AuroraRouteSwitch />
+      <PwaStatusBanner />
       <ToastViewport />
     </AuroraProvider>
   );

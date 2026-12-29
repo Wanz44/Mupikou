@@ -50,6 +50,8 @@ import {
   User,
   Factory,
   Landmark,
+  Download,
+  Share,
 } from 'lucide-react';
 import {
   AURORA_NAV_SECTIONS,
@@ -61,6 +63,7 @@ import { ASSETS } from '../../data/seedData';
 import { useAurora } from '../../context/AuroraContext';
 import { translateNavLabel, translateNotification, translateSectionTitle } from '../../utils/i18n';
 import { CustomizeDrawer } from './CustomizeDrawer';
+import { usePWAInstall } from '../../utils/pwa';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   ShoppingCart,
@@ -263,8 +266,10 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [iosInstallOpen, setIosInstallOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const topbarRef = useRef<HTMLDivElement>(null);
+  const { isInstallable, isInstalled, isIOS, install: installPwa } = usePWAInstall();
 
   const visibleSections = useMemo(() => {
     const sections = filterNavSectionsByPermission(AURORA_NAV_SECTIONS, canRead);
@@ -750,6 +755,34 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
                 >
                   <Bell className="w-3.5 h-3.5" /> {copy.notifications}
                 </button>
+                {!isInstalled && (isInstallable || isIOS) && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setProfileOpen(false);
+                      if (isInstallable) {
+                        const outcome = await installPwa();
+                        if (outcome === 'accepted') {
+                          showToast(
+                            tr(
+                              'Application installed successfully.',
+                              'Application Mupikou installée.',
+                              'Aplicación instalada.',
+                              'App installiert.'
+                            ),
+                            'success'
+                          );
+                        }
+                      } else if (isIOS) {
+                        setIosInstallOpen(true);
+                      }
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
+                  >
+                    <Download className="w-3.5 h-3.5" />{' '}
+                    {tr('Install app', "Installer l'application", 'Instalar aplicación', 'App installieren')}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={loggingOut}
@@ -973,6 +1006,59 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
                 ))
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {iosInstallOpen && (
+        <div
+          className="fixed inset-0 z-[85] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setIosInstallOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ios-install-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                <Download className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span id="ios-install-title">
+                  {tr('Install on iPhone', "Installer l'application sur iPhone")}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIosInstallOpen(false)}
+                aria-label={tr('Close', 'Fermer')}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-900/20 p-3.5 text-xs text-slate-700 dark:text-slate-200 space-y-2 leading-relaxed">
+              <p className="font-semibold text-emerald-800 dark:text-emerald-300">
+                Safari &gt; Partager &gt; Sur l&apos;écran d&apos;accueil
+              </p>
+              <ol className="list-decimal list-inside space-y-1">
+                <li>{tr('Open Mupikou in Safari.', 'Ouvrez Mupikou dans Safari.')}</li>
+                <li className="inline-flex items-center gap-1 flex-wrap">
+                  <span>{tr('Tap the Share button', 'Appuyez sur Partager')}</span>
+                  <Share className="w-3.5 h-3.5 inline text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <span>.</span>
+                </li>
+                <li>{tr('Select "Add to Home Screen".', "Choisissez « Sur l'écran d'accueil ».")}</li>
+              </ol>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIosInstallOpen(false)}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+            >
+              {tr('Got it', 'Compris')}
+            </button>
           </div>
         </div>
       )}

@@ -102,6 +102,18 @@ async function requestStockApi<T>(
     };
   }
 
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      ok: false,
+      error: {
+        status: 0,
+        code: 'OFFLINE',
+        message:
+          "Vous êtes hors connexion. Cette opération de stock n'a pas été enregistrée. Reconnectez-vous puis réessayez.",
+      },
+    };
+  }
+
   try {
     const res = await fetch(url, {
       ...options,
