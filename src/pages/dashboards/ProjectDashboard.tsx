@@ -29,7 +29,15 @@ export function ProjectDashboard() {
     });
     setNewName('');
     setShowAdd(false);
-    showToast(tr('Project created on roadmap', 'Projet ajouté à la feuille de route', 'Proyecto creado en la hoja de ruta', 'Projekt zur Roadmap hinzugefügt'));
+    showToast(
+      tr(
+        'Project added locally (pending server sync).',
+        'Projet ajouté localement (en attente de synchronisation serveur).',
+        'Proyecto añadido localmente.',
+        'Projekt lokal hinzugefügt.'
+      ),
+      'warning'
+    );
   };
 
   const timelineBars = [

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
 import { Can } from '../../components/auth/Can';
+import { ConfirmDialog } from '../../components/shell/ConfirmDialog';
 import { computeManufacturingMetrics } from '../../utils/rbac';
 import { WAREHOUSE_NAMES, formatCurrency, type WarehouseName } from '../../utils/platformLogic';
 
@@ -33,6 +34,7 @@ export function ManufacturingApp({ subRoute }: { subRoute: string }) {
   const [warehouse, setWarehouse] = useState<WarehouseName>('Kinshasa');
   const [scheduledDate, setScheduledDate] = useState('Dec 24, 2026');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Planned' | 'In Progress' | 'QC Ready' | 'Completed'>('All');
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   const metrics = useMemo(() => computeManufacturingMetrics(manufacturingOrders), [manufacturingOrders]);
 
@@ -81,11 +83,12 @@ export function ManufacturingApp({ subRoute }: { subRoute: string }) {
     if (created) {
       showToast(
         tr(
-          `Manufacturing Order ${created.id} scheduled`,
-          `Ordre de fabrication ${created.id} planifié`,
-          `Orden ${created.id} programada`,
-          `Fertigungsauftrag ${created.id} geplant`
-        )
+          `Manufacturing Order ${created.id} saved locally (pending server sync).`,
+          `Ordre de fabrication ${created.id} ajouté localement (en attente de synchronisation serveur).`,
+          `Orden ${created.id} guardada localmente.`,
+          `Fertigungsauftrag ${created.id} lokal gespeichert.`
+        ),
+        'warning'
       );
     }
   };
@@ -408,7 +411,15 @@ export function ManufacturingApp({ subRoute }: { subRoute: string }) {
                                   type="button"
                                   onClick={() => {
                                     advanceManufacturingOrder(ofItem.id);
-                                    showToast(tr(`${ofItem.id} advanced`, `${ofItem.id} avancé`, `${ofItem.id} avanzado`, `${ofItem.id} fortgeschritten`));
+                                    showToast(
+                                      tr(
+                                        `${ofItem.id} advanced locally (pending server sync).`,
+                                        `${ofItem.id} avancé localement (en attente de synchronisation serveur).`,
+                                        `${ofItem.id} avanzado localmente.`,
+                                        `${ofItem.id} lokal fortgeschritten.`
+                                      ),
+                                      'warning'
+                                    );
                                   }}
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--aurora-border)] hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold"
                                 >
@@ -424,11 +435,12 @@ export function ManufacturingApp({ subRoute }: { subRoute: string }) {
                                     completeManufacturingOrder(ofItem.id);
                                     showToast(
                                       tr(
-                                        `${ofItem.id} approved: +${ofItem.quantity} units stocked in ${ofItem.warehouse}`,
-                                        `${ofItem.id} validé : +${ofItem.quantity} unités entrées en stock (${ofItem.warehouse})`,
-                                        `${ofItem.id} aprobado: +${ofItem.quantity} uds. en stock`,
-                                        `${ofItem.id} freigegeben: +${ofItem.quantity} Stk. eingebucht`
-                                      )
+                                        `${ofItem.id} approved locally: +${ofItem.quantity} units pending server sync (${ofItem.warehouse}).`,
+                                        `${ofItem.id} validé localement : +${ofItem.quantity} unités en attente de synchronisation (${ofItem.warehouse}).`,
+                                        `${ofItem.id} aprobado localmente.`,
+                                        `${ofItem.id} lokal freigegeben.`
+                                      ),
+                                      'warning'
                                     );
                                   }}
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white font-semibold"
@@ -441,10 +453,7 @@ export function ManufacturingApp({ subRoute }: { subRoute: string }) {
                               <button
                                 type="button"
                                 aria-label={`Delete ${ofItem.id}`}
-                                onClick={() => {
-                                  deleteManufacturingOrder(ofItem.id);
-                                  showToast(tr(`${ofItem.id} removed`, `${ofItem.id} supprimé`, `${ofItem.id} eliminado`, `${ofItem.id} gelöscht`));
-                                }}
+                                onClick={() => setPendingDeleteId(ofItem.id)}
                                 className="p-1.5 rounded-md text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -461,6 +470,40 @@ export function ManufacturingApp({ subRoute }: { subRoute: string }) {
           </>
         )}
       </div>
+      <ConfirmDialog
+        open={pendingDeleteId !== null}
+        title={tr('Delete manufacturing order?', 'Supprimer cet ordre de fabrication ?', '¿Eliminar orden de fabricación?', 'Fertigungsauftrag löschen?')}
+        description={
+          pendingDeleteId
+            ? tr(
+                `Order ${pendingDeleteId} will be removed locally.`,
+                `L’ordre ${pendingDeleteId} sera supprimé localement (en attente de synchronisation serveur).`,
+                `La orden ${pendingDeleteId} se eliminará localmente.`,
+                `Auftrag ${pendingDeleteId} wird lokal entfernt.`
+              )
+            : ''
+        }
+        confirmLabel={tr('Delete', 'Supprimer', 'Eliminar', 'Löschen')}
+        cancelLabel={tr('Cancel', 'Annuler', 'Cancelar', 'Abbrechen')}
+        tone="danger"
+        icon="trash"
+        onCancel={() => setPendingDeleteId(null)}
+        onConfirm={() => {
+          if (!pendingDeleteId) return;
+          const id = pendingDeleteId;
+          deleteManufacturingOrder(id);
+          setPendingDeleteId(null);
+          showToast(
+            tr(
+              `${id} removed locally (pending server sync).`,
+              `${id} supprimé localement (en attente de synchronisation serveur).`,
+              `${id} eliminado localmente.`,
+              `${id} lokal entfernt.`
+            ),
+            'warning'
+          );
+        }}
+      />
     </div>
   );
 }

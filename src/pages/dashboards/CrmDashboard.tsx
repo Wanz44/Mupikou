@@ -52,7 +52,15 @@ export function CrmDashboard() {
     setKpiValue('');
     setKpiSub('');
     setAddingKpi(false);
-    showToast(tr('Added custom KPI tile', 'Indicateur KPI ajouté', 'Indicador añadido', 'KPI-Kachel hinzugefügt'));
+    showToast(
+      tr(
+        'Displayed locally only (not saved to the server).',
+        'Indicateur affiché localement (non enregistré sur le serveur).',
+        'Mostrado solo localmente (no guardado en el servidor).',
+        'Nur lokal angezeigt (nicht auf dem Server gespeichert).'
+      ),
+      'warning'
+    );
   };
 
   return (

@@ -128,21 +128,23 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
     if (updatedCount > 0) {
       showToast(
         tr(
-          `${updatedCount} SKU(s) updated from CSV`,
-          `${updatedCount} référence(s) mise(s) à jour via CSV`,
-          `${updatedCount} SKU(s) actualizados desde CSV`,
-          `${updatedCount} SKU(s) per CSV aktualisiert`
-        )
+          `${updatedCount} SKU(s) updated locally (pending server sync).`,
+          `${updatedCount} référence(s) mise(s) à jour localement (en attente de synchronisation).`,
+          `${updatedCount} SKU(s) actualizados localmente.`,
+          `${updatedCount} SKU(s) lokal aktualisiert.`
+        ),
+        'warning'
       );
       setCsvDrawerOpen(false);
     } else if (notFoundSkus.length > 0) {
       showToast(
         tr(
-          `Unknown SKU(s): ${notFoundSkus.join(', ')}`,
-          `SKU inconnu(s) : ${notFoundSkus.join(', ')}`,
+          `Unknown SKU(s): ${notFoundSkus.join(', ')}. Verify references and retry.`,
+          `SKU inconnu(s) : ${notFoundSkus.join(', ')}. Vérifiez les références puis réessayez.`,
           `SKU(s) no encontrado(s): ${notFoundSkus.join(', ')}`,
           `Unbekannte SKU(s): ${notFoundSkus.join(', ')}`
-        )
+        ),
+        'error'
       );
     } else {
       showToast(
@@ -151,7 +153,8 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
           'Aucune modification de stock détectée dans le CSV',
           'Sin cambios de stock en el CSV',
           'Keine Bestandsänderungen in der CSV erkannt'
-        )
+        ),
+        'warning'
       );
     }
   };
@@ -194,11 +197,12 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
     setProdName('');
     showToast(
       tr(
-        'Product published to catalog',
-        'Produit publié au catalogue',
-        'Producto publicado en el catálogo',
-        'Produkt im Katalog veröffentlicht'
-      )
+        'Product added locally (pending server sync).',
+        'Produit ajouté localement (en attente de synchronisation serveur).',
+        'Producto añadido localmente.',
+        'Produkt lokal hinzugefügt.'
+      ),
+      'warning'
     );
     navigate('/apps/ecommerce/admin/product-list');
   };
@@ -232,11 +236,12 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
     setCustEmail('');
     showToast(
       tr(
-        `Order created & ${safeQty} unit(s) deducted from stock`,
-        `Commande créée & ${safeQty} unité(s) déduite(s) du stock`,
-        `Pedido creado y ${safeQty} unidad(es) descontada(s)`,
-        `Bestellung erstellt & ${safeQty} Stk. vom Bestand abgezogen`
-      )
+        `Order created locally (${safeQty} unit(s), pending server sync).`,
+        `Commande créée localement (${safeQty} unité(s), en attente de synchronisation serveur).`,
+        `Pedido creado localmente (${safeQty} unidad(es)).`,
+        `Bestellung lokal erstellt (${safeQty} Stk.).`
+      ),
+      'warning'
     );
     navigate('/apps/ecommerce/admin/order-list');
   };
@@ -512,17 +517,18 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                             showToast(
                               nextStatus === 'Cancelled' && o.lineItems?.length
                                 ? tr(
-                                    `Order ${o.id} cancelled & stock restored`,
-                                    `Commande ${o.id} annulée & stock réintégré`,
-                                    `Pedido ${o.id} cancelado y stock restaurado`,
-                                    `Bestellung ${o.id} storniert & Bestand zurückgebucht`
+                                    `Order ${o.id} cancelled locally (pending server sync).`,
+                                    `Commande ${o.id} annulée localement (en attente de synchronisation serveur).`,
+                                    `Pedido ${o.id} cancelado localmente.`,
+                                    `Bestellung ${o.id} lokal storniert.`
                                   )
                                 : tr(
-                                    `Order ${o.id} updated`,
-                                    `Commande ${o.id} mise à jour`,
-                                    `Pedido ${o.id} actualizado`,
-                                    `Bestellung ${o.id} aktualisiert`
-                                  )
+                                    `Order ${o.id} updated locally (pending server sync).`,
+                                    `Commande ${o.id} modifiée localement (en attente de synchronisation serveur).`,
+                                    `Pedido ${o.id} actualizado localmente.`,
+                                    `Bestellung ${o.id} lokal aktualisiert.`
+                                  ),
+                              'warning'
                             );
                           }}
                           className="px-2.5 py-1 rounded-md border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-medium"
@@ -717,11 +723,12 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                           restoreOrderStock(rf.orderId, `Refund ${rf.id} approved`);
                           showToast(
                             tr(
-                              `Refund ${rf.id} approved & stock restored`,
-                              `Remboursement ${rf.id} approuvé & stock réintégré`,
-                              `Reembolso ${rf.id} aprobado y stock restaurado`,
-                              `Erstattung ${rf.id} genehmigt & Bestand zurückgebucht`
-                            )
+                              `Refund ${rf.id} approved locally (pending server sync).`,
+                              `Remboursement ${rf.id} approuvé localement (en attente de synchronisation serveur).`,
+                              `Reembolso ${rf.id} aprobado localmente.`,
+                              `Erstattung ${rf.id} lokal genehmigt.`
+                            ),
+                            'warning'
                           );
                         }}
                         className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
@@ -732,7 +739,15 @@ export function EcommerceAdminApp({ subRoute }: { subRoute: string }) {
                         type="button"
                         onClick={() => {
                           setRefunds((prev) => prev.map((x) => (x.id === rf.id ? { ...x, status: 'Declined' } : x)));
-                          showToast(tr(`Refund ${rf.id} declined`, `Remboursement ${rf.id} refusé`, `Reembolso ${rf.id} rechazado`, `Erstattung ${rf.id} abgelehnt`));
+                          showToast(
+                            tr(
+                              `Refund ${rf.id} declined locally (not saved to the server).`,
+                              `Action simulée : remboursement ${rf.id} refusé localement.`,
+                              `Reembolso ${rf.id} rechazado localmente.`,
+                              `Erstattung ${rf.id} lokal abgelehnt.`
+                            ),
+                            'warning'
+                          );
                         }}
                         className="px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold"
                       >

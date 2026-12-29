@@ -3,6 +3,7 @@ import { Check, ArrowRight, Bell, ShieldCheck, AlertTriangle, Globe } from 'luci
 import { useAurora } from '../../context/AuroraContext';
 import { ASSETS } from '../../data/seedData';
 import { translateNotification, type AppLanguage } from '../../utils/i18n';
+import { formatUserErrorMessage } from '../../utils/toast';
 
 export function AccountSettingsPage() {
   const { settings, updateSettings, showToast, tr, authUser, isAuthenticated, navigate } = useAurora();
@@ -49,7 +50,15 @@ export function AccountSettingsPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            showToast(tr('Profile settings saved', 'Paramètres du profil enregistrés', 'Configuración guardada', 'Profileinstellungen gespeichert'));
+            showToast(
+              tr(
+                'Simulation only: profile changes are not saved to the server yet.',
+                'Action simulée : les modifications du profil ne sont pas encore enregistrées sur le serveur.',
+                'Simulación: los cambios del perfil aún no se guardan en el servidor.',
+                'Simulation: Profiländerungen werden noch nicht auf dem Server gespeichert.'
+              ),
+              'warning'
+            );
           }}
           className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4"
         >
@@ -129,7 +138,21 @@ export function AccountSettingsPage() {
             </div>
             <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold">{tr('Enabled', 'Activée', 'Activado', 'Aktiviert')}</span>
           </div>
-          <button type="button" onClick={() => showToast(tr('Password rotation link emailed', 'Lien de réinitialisation envoyé par e-mail', 'Enlace de restablecimiento enviado', 'Passwort-Reset-Link gesendet'))} className="px-4 py-2 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() =>
+              showToast(
+                tr(
+                  'Simulation only: no reset email was sent from the server.',
+                  'Action simulée : aucun e-mail de réinitialisation n’a été envoyé. Contactez un administrateur.',
+                  'Simulación: no se envió ningún correo de restablecimiento.',
+                  'Simulation: Es wurde keine Reset-E-Mail versendet.'
+                ),
+                'warning'
+              )
+            }
+            className="px-4 py-2 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold"
+          >
             {tr('Send Password Reset Link', 'Envoyer le lien de réinitialisation', 'Enviar enlace de cambio de clave', 'Passwort-Reset-Link senden')}
           </button>
         </div>
@@ -315,7 +338,17 @@ export function PricingPage({ mode }: { mode: 'column' | 'table' }) {
               </div>
               <button
                 type="button"
-                onClick={() => showToast(`${tr('Selected plan:', 'Offre sélectionnée :', 'Plan seleccionado:', 'Ausgewählter Plan:')} ${p.name}`)}
+                onClick={() =>
+                  showToast(
+                    tr(
+                      `Simulation only: plan ${p.name} selection is not connected to billing.`,
+                      `Action simulée : le choix de l’offre ${p.name} n’est pas encore enregistré (facturation non connectée).`,
+                      `Simulación: la selección del plan ${p.name} no está conectada a facturación.`,
+                      `Simulation: Die Auswahl von ${p.name} ist noch nicht mit der Abrechnung verbunden.`
+                    ),
+                    'warning'
+                  )
+                }
                 className={`w-full py-2.5 rounded-xl text-xs font-semibold ${
                   p.featured ? 'bg-[var(--aurora-primary)] text-white' : 'border border-[var(--aurora-border)]'
                 }`}
@@ -401,7 +434,7 @@ export function FaqPage() {
 }
 
 export function AuthPage({ mode }: { mode: string }) {
-  const { navigate, showToast, tr, loginCompany, registerCompany, changePassword, isAuthenticated } = useAurora();
+  const { navigate, showToast, tr, settings, loginCompany, registerCompany, changePassword, isAuthenticated } = useAurora();
   const [name, setName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [email, setEmail] = useState('');
@@ -447,7 +480,15 @@ export function AuthPage({ mode }: { mode: string }) {
         setErrorMsg(tr('Enter the 6-digit verification code.', 'Saisissez le code à 6 chiffres.', 'Ingresa el código de 6 dígitos.', '6-stelligen Code eingeben.'));
         return;
       }
-      showToast(tr('Two-factor verification confirmed', 'Double authentification validée', 'Verificación 2FA confirmada', '2FA bestätigt'));
+      showToast(
+        tr(
+          'Simulation only: two-factor verification is not validated by the server.',
+          'Action simulée : la double authentification n’est pas encore vérifiée côté serveur.',
+          'Simulación: la verificación 2FA aún no se valida en el servidor.',
+          'Simulation: 2FA wird noch nicht serverseitig geprüft.'
+        ),
+        'warning'
+      );
       navigate('/dashboard/ecommerce');
       return;
     }
@@ -457,14 +498,28 @@ export function AuthPage({ mode }: { mode: string }) {
         setErrorMsg(tr('Please enter your email address.', 'Veuillez saisir votre adresse e-mail.', 'Ingresa tu correo electrónico.', 'Bitte E-Mail eingeben.'));
         return;
       }
-      showToast(tr('Reset instructions sent if the account exists', 'Instructions envoyées si le compte existe', 'Instrucciones enviadas si la cuenta existe', 'Anweisungen gesendet, falls Konto existiert'));
+      showToast(
+        tr(
+          'Simulation only: no reset email was sent. Ask an administrator to reset your password.',
+          'Action simulée : aucun e-mail n’a été envoyé. Demandez à un administrateur de réinitialiser votre mot de passe.',
+          'Simulación: no se envió ningún correo. Pide a un administrador que restablezca tu contraseña.',
+          'Simulation: Keine E-Mail gesendet. Bitte wenden Sie sich an einen Administrator.'
+        ),
+        'warning'
+      );
       navigate('/authentication/default/jwt/login');
       return;
     }
 
+    if (submitting) return;
     setSubmitting(true);
+    let toastId = '';
     try {
       if (mode === 'sign-up') {
+        toastId = showToast(
+          tr('Creating company workspace...', 'Création de l’espace entreprise en cours...', 'Creando espacio de empresa...', 'Arbeitsbereich wird erstellt...'),
+          'loading'
+        );
         const res = await registerCompany({
           name: name.trim(),
           companyName: companyName.trim(),
@@ -472,16 +527,23 @@ export function AuthPage({ mode }: { mode: string }) {
           password,
         });
         if (!res.ok) {
-          setErrorMsg(res.error || tr('Unable to create account.', 'Impossible de créer le compte.', 'No se pudo crear la cuenta.', 'Konto konnte nicht erstellt werden.'));
+          const safeErr = formatUserErrorMessage(
+            res.error || tr('Unable to create account.', 'Impossible de créer le compte.', 'No se pudo crear la cuenta.', 'Konto konnte nicht erstellt werden.'),
+            settings.language
+          );
+          setErrorMsg(safeErr);
+          showToast(safeErr, 'error', { id: toastId });
           return;
         }
         showToast(
           tr(
-            `Workspace created for ${companyName.trim()}`,
-            `Espace créé pour ${companyName.trim()}`,
-            `Espacio creado para ${companyName.trim()}`,
-            `Arbeitsbereich für ${companyName.trim()} erstellt`
-          )
+            `Workspace created for ${companyName.trim()}.`,
+            `Espace entreprise créé pour ${companyName.trim()}.`,
+            `Espacio creado para ${companyName.trim()}.`,
+            `Arbeitsbereich für ${companyName.trim()} erstellt.`
+          ),
+          'success',
+          { id: toastId }
         );
         navigate('/dashboard/stock');
         return;
@@ -489,26 +551,54 @@ export function AuthPage({ mode }: { mode: string }) {
 
       if (mode === 'set-password') {
         if (!isAuthenticated) {
-          setErrorMsg(tr('Please sign in first to update your password.', 'Veuillez d’abord vous connecter pour modifier le mot de passe.', 'Inicia sesión primero.', 'Bitte zuerst anmelden.'));
+          const msg = tr('Please sign in first to update your password.', 'Veuillez d’abord vous connecter pour modifier le mot de passe.', 'Inicia sesión primero.', 'Bitte zuerst anmelden.');
+          setErrorMsg(msg);
+          showToast(msg, 'warning');
           return;
         }
+        toastId = showToast(
+          tr('Updating password...', 'Mise à jour du mot de passe en cours...', 'Actualizando contraseña...', 'Passwort wird aktualisiert...'),
+          'loading'
+        );
         const res = await changePassword(password);
         if (!res.ok) {
-          setErrorMsg(res.error || tr('Unable to update password.', 'Impossible de modifier le mot de passe.', 'No se pudo actualizar.', 'Passwort konnte nicht geändert werden.'));
+          const safeErr = formatUserErrorMessage(
+            res.error || tr('Unable to update password.', 'Impossible de modifier le mot de passe.', 'No se pudo actualizar.', 'Passwort konnte nicht geändert werden.'),
+            settings.language
+          );
+          setErrorMsg(safeErr);
+          showToast(safeErr, 'error', { id: toastId });
           return;
         }
-        showToast(tr('Password updated successfully', 'Mot de passe mis à jour', 'Contraseña actualizada', 'Passwort aktualisiert'));
+        showToast(
+          tr('Password updated and confirmed by the server.', 'Mot de passe mis à jour avec succès.', 'Contraseña actualizada correctamente.', 'Passwort erfolgreich aktualisiert.'),
+          'success',
+          { id: toastId }
+        );
         navigate('/dashboard/ecommerce');
         return;
       }
 
       // Default: login
+      toastId = showToast(
+        tr('Signing in...', 'Connexion en cours...', 'Iniciando sesión...', 'Anmeldung läuft...'),
+        'loading'
+      );
       const res = await loginCompany({ email: email.trim(), password });
       if (!res.ok) {
-        setErrorMsg(res.error || tr('Invalid email or password.', 'E-mail ou mot de passe incorrect.', 'Correo o contraseña incorrectos.', 'Ungültige E-Mail oder Passwort.'));
+        const safeErr = formatUserErrorMessage(
+          res.error || tr('Invalid email or password.', 'E-mail ou mot de passe incorrect.', 'Correo o contraseña incorrectos.', 'Ungültige E-Mail oder Passwort.'),
+          settings.language
+        );
+        setErrorMsg(safeErr);
+        showToast(safeErr, 'error', { id: toastId });
         return;
       }
-      showToast(tr('Signed in to company workspace', 'Connecté à votre espace entreprise', 'Sesión iniciada en el espacio', 'Im Unternehmensbereich angemeldet'));
+      showToast(
+        tr('Signed in to your company workspace.', 'Connexion réussie. Bienvenue dans votre espace entreprise.', 'Sesión iniciada correctamente.', 'Erfolgreich im Unternehmensbereich angemeldet.'),
+        'success',
+        { id: toastId }
+      );
       navigate('/dashboard/stock');
     } finally {
       setSubmitting(false);
@@ -767,7 +857,15 @@ export function LandingAndDocsPages({ pageType, subRoute }: { pageType: 'landing
                 setContactName('');
                 setContactEmail('');
                 setContactMsg('');
-                showToast(tr('Inquiry sent to Mupikou · Wanzcorporation team', 'Message envoyé à l’équipe Mupikou · Wanzcorporation', 'Consulta enviada a Mupikou · Wanzcorporation', 'Anfrage an Mupikou · Wanzcorporation gesendet'));
+                showToast(
+                  tr(
+                    'Simulation only: this message was not sent to the server.',
+                    'Action simulée : ce message n’a pas été envoyé au serveur.',
+                    'Simulación: este mensaje no se envió al servidor.',
+                    'Simulation: Diese Nachricht wurde nicht an den Server gesendet.'
+                  ),
+                  'warning'
+                );
               }}
               className="md:col-span-7 p-6 rounded-2xl border border-[var(--aurora-border)] space-y-4"
             >

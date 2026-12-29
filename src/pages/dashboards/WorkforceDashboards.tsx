@@ -18,8 +18,19 @@ export function HrmDashboard() {
     setLeaveRequests((prev) => prev.map((l) => (l.id === id ? { ...l, status } : l)));
     showToast(
       status === 'Approved'
-        ? tr('Leave request approved', 'Demande de congé approuvée', 'Solicitud aprobada', 'Urlaubsantrag genehmigt')
-        : tr('Leave request declined', 'Demande de congé refusée', 'Solicitud rechazada', 'Urlaubsantrag abgelehnt')
+        ? tr(
+            'Simulation only: leave approval is not saved to the server.',
+            'Action simulée : approbation du congé non enregistrée sur le serveur.',
+            'Simulación: aprobación no guardada en el servidor.',
+            'Simulation: Genehmigung nicht auf dem Server gespeichert.'
+          )
+        : tr(
+            'Simulation only: leave decline is not saved to the server.',
+            'Action simulée : refus du congé non enregistré sur le serveur.',
+            'Simulación: rechazo no guardado en el servidor.',
+            'Simulation: Ablehnung nicht auf dem Server gespeichert.'
+          ),
+      'warning'
     );
   };
 
@@ -177,7 +188,15 @@ export function TimeTrackerDashboard() {
             type="button"
             onClick={() => {
               resetTimer();
-              showToast(tr('Timer logged and reset', 'Temps enregistré et réinitialisé', 'Tiempo guardado', 'Timer gespeichert'));
+              showToast(
+                tr(
+                  'Timer reset locally (not saved to the server).',
+                  'Chronomètre réinitialisé localement (non enregistré sur le serveur).',
+                  'Temporizador reiniciado localmente (no guardado).',
+                  'Timer lokal zurückgesetzt (nicht gespeichert).'
+                ),
+                'warning'
+              );
             }}
             aria-label="Reset timer"
             className="p-2 rounded-lg border border-[var(--aurora-border)] text-slate-600 dark:text-slate-300"
@@ -301,8 +320,19 @@ export function EmployeeDashboard() {
             setClockedIn((c) => !c);
             showToast(
               clockedIn
-                ? tr('Clocked out for the day', 'Fin de journée enregistrée', 'Salida registrada', 'Ausgestempelt')
-                : tr('Clocked in to shift', 'Prise de poste enregistrée', 'Entrada registrada', 'Eingestempelt')
+                ? tr(
+                    'Simulation only: clock-out is not saved to the server.',
+                    'Action simulée : pointage de sortie non enregistré sur le serveur.',
+                    'Simulación: salida no guardada en el servidor.',
+                    'Simulation: Ausstempeln nicht auf dem Server gespeichert.'
+                  )
+                : tr(
+                    'Simulation only: clock-in is not saved to the server.',
+                    'Action simulée : pointage d’entrée non enregistré sur le serveur.',
+                    'Simulación: entrada no guardada en el servidor.',
+                    'Simulation: Einstempeln nicht auf dem Server gespeichert.'
+                  ),
+              'warning'
             );
           }}
           className={`px-4 py-2 rounded-lg text-xs font-semibold text-white ${

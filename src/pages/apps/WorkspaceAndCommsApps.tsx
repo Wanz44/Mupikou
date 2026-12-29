@@ -138,7 +138,15 @@ export function EmailApp({ label = 'inbox' }: { label?: string }) {
               setTo('');
               setSubject('');
               setBody('');
-              showToast(tr('Email sent', 'E-mail envoyé', 'Correo enviado', 'E-Mail gesendet'));
+              showToast(
+                tr(
+                  'Email recorded locally only (no SMTP server connected).',
+                  'Action simulée : e-mail enregistré localement (aucun serveur SMTP connecté).',
+                  'Simulación: correo guardado solo localmente.',
+                  'Simulation: E-Mail nur lokal gespeichert.'
+                ),
+                'warning'
+              );
             }}
             className="relative z-10 w-full max-w-lg rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-6 space-y-4 shadow-xl"
           >
@@ -299,7 +307,15 @@ export function CalendarAndSchedulerApp({ mode }: { mode: 'calendar' | 'schedule
             if (!title.trim()) return;
             addCalendarEvent({ title: title.trim(), date, time: '11:00', category: 'Meeting' });
             setTitle('');
-            showToast(tr('Event added to schedule', 'Événement ajouté au planning', 'Evento añadido al calendario', 'Termin zum Kalender hinzugefügt'));
+            showToast(
+              tr(
+                'Event added locally (pending synchronization).',
+                'Événement ajouté localement (en attente de synchronisation).',
+                'Evento añadido localmente.',
+                'Termin lokal hinzugefügt.'
+              ),
+              'warning'
+            );
           }}
           className="flex flex-wrap items-center gap-2"
         >
@@ -382,7 +398,15 @@ export function FileManagerApp() {
           type="button"
           onClick={() => {
             setFiles((f) => [{ name: `Report-${Date.now().toString().slice(-3)}.pdf`, size: '1.2 MB', updated: tr('Just now', 'À l’instant', 'Ahora', 'Gerade eben'), folder: tr('Shared', 'Partagé', 'Compartido', 'Geteilt') }, ...f]);
-            showToast(tr('Uploaded file to workspace', 'Fichier importé dans l’espace', 'Archivo subido al espacio', 'Datei hochgeladen'));
+            showToast(
+              tr(
+                'Simulation only: no real file was uploaded to the server.',
+                'Action simulée : aucun fichier réel n’a été téléversé sur le serveur.',
+                'Simulación: no se subió ningún archivo al servidor.',
+                'Simulation: Keine Datei wurde auf den Server hochgeladen.'
+              ),
+              'warning'
+            );
           }}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
         >
@@ -471,7 +495,15 @@ export function SocialAndContentApps({ mode, subRoute }: { mode: 'social' | 'con
             if (!postDraft.trim()) return;
             setPosts((p) => [{ id: String(Date.now()), author: 'Captain', role: 'Product Director', text: postDraft.trim(), likes: 0, liked: false }, ...p]);
             setPostDraft('');
-            showToast(tr('Update posted', 'Publication ajoutée', 'Actualización publicada', 'Beitrag veröffentlicht'));
+            showToast(
+              tr(
+                'Simulation only: post is not saved to the server.',
+                'Action simulée : publication affichée localement, non enregistrée sur le serveur.',
+                'Simulación: publicación no guardada en el servidor.',
+                'Simulation: Beitrag nicht auf dem Server gespeichert.'
+              ),
+              'warning'
+            );
           }}
           className="p-4 rounded-xl border border-[var(--aurora-border)] space-y-3"
         >
@@ -533,7 +565,15 @@ export function SocialAndContentApps({ mode, subRoute }: { mode: 'social' | 'con
               if (!eventTitle.trim()) return;
               addCalendarEvent({ title: eventTitle.trim(), date: eventDate, time: eventTime, category: 'Meeting' });
               setEventTitle('');
-              showToast(tr('Event published to workspace calendar', 'Événement publié dans le calendrier', 'Evento publicado en calendario', 'Event im Kalender veröffentlicht'));
+              showToast(
+                tr(
+                  'Event added locally (pending synchronization).',
+                  'Événement ajouté localement (en attente de synchronisation).',
+                  'Evento añadido localmente.',
+                  'Termin lokal hinzugefügt.'
+                ),
+                'warning'
+              );
               navigate('/apps/events');
             }}
             className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4 max-w-xl"
@@ -567,7 +607,7 @@ export function SocialAndContentApps({ mode, subRoute }: { mode: 'social' | 'con
               <p className="text-sm text-slate-600 dark:text-slate-300">
                 {tr('Join product, logistics, and design teams to unveil the 2027 furniture catalog and automated global fulfillment tools.', 'Rejoignez les équipes produit, logistique et design pour découvrir le catalogue mobilier 2027 et les outils d’expédition automatisée.', 'Únete a los equipos de producto, logística y diseño para presentar el catálogo 2027.', 'Begleiten Sie Produkt-, Logistik- und Designteams bei der Vorstellung des Katalogs 2027.')}
               </p>
-              <button type="button" onClick={() => showToast(tr('RSVP confirmed for Product Summit', 'Présence confirmée pour le sommet', 'Asistencia confirmada', 'Teilnahme bestätigt'))} className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold">
+              <button type="button" onClick={() => showToast(tr('Simulation only: RSVP is not saved to the server.', 'Action simulée : confirmation de présence non enregistrée sur le serveur.', 'Simulación: asistencia no guardada en el servidor.', 'Simulation: Zusage nicht auf dem Server gespeichert.'), 'warning')} className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold">
                 {tr('Confirm Attendance (RSVP)', 'Confirmer ma présence (RSVP)', 'Confirmar asistencia (RSVP)', 'Teilnahme bestätigen (RSVP)')}
               </button>
             </div>
@@ -585,7 +625,12 @@ export function SocialAndContentApps({ mode, subRoute }: { mode: 'social' | 'con
                       type="button"
                       onClick={() => {
                         setRsvpIds((prev) => (joined ? prev.filter((x) => x !== ev.id) : [...prev, ev.id]));
-                        showToast(joined ? tr('RSVP cancelled', 'Inscription annulée', 'Reserva cancelada', 'Zusage storniert') : `${tr('RSVP confirmed for', 'Présence confirmée pour', 'Confirmado para', 'Bestätigt für')} ${ev.title}`);
+                        showToast(
+                          joined
+                            ? tr('Simulation only: RSVP cancellation is local only.', 'Action simulée : annulation locale uniquement.', 'Simulación: cancelación solo local.', 'Simulation: Stornierung nur lokal.')
+                            : tr('Simulation only: RSVP is local only (not saved to the server).', 'Action simulée : présence enregistrée localement uniquement.', 'Simulación: asistencia solo local.', 'Simulation: Zusage nur lokal.'),
+                          'warning'
+                        );
                       }}
                       className={`px-3 py-1.5 rounded-lg font-semibold ${
                         joined ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'border border-[var(--aurora-border)]'
@@ -637,7 +682,15 @@ export function SocialAndContentApps({ mode, subRoute }: { mode: 'social' | 'con
               ]);
               setMemberName('');
               setMemberEmail('');
-              showToast(tr('Workspace invitation sent', 'Invitation envoyée', 'Invitación enviada', 'Einladung gesendet'));
+              showToast(
+                tr(
+                  'Simulation only: no invitation email was sent. Use Admin > Users to create real accounts.',
+                  'Action simulée : aucune invitation envoyée. Utilisez Administration > Utilisateurs pour créer un vrai compte.',
+                  'Simulación: no se envió ninguna invitación.',
+                  'Simulation: Keine Einladung gesendet.'
+                ),
+                'warning'
+              );
               navigate('/apps/members');
             }}
             className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4 max-w-xl"
@@ -833,7 +886,12 @@ export function SocialAndContentApps({ mode, subRoute }: { mode: 'social' | 'con
             ]);
             setArticleTitle('');
             setArticleSummary('');
-            showToast(subRoute === 'upload' ? tr('Media uploaded to Content Hub', 'Média importé dans le centre de contenu', 'Multimedia subido', 'Medien hochgeladen') : tr('Article published', 'Article publié', 'Artículo publicado', 'Artikel veröffentlicht'));
+            showToast(
+              subRoute === 'upload'
+                ? tr('Simulation only: media was not uploaded to the server.', 'Action simulée : média ajouté localement (non envoyé au serveur).', 'Simulación: archivo no enviado al servidor.', 'Simulation: Datei nicht hochgeladen.')
+                : tr('Simulation only: article is local only (not saved to the server).', 'Action simulée : article affiché localement (non enregistré sur le serveur).', 'Simulación: artículo no guardado en el servidor.', 'Simulation: Artikel nur lokal.'),
+              'warning'
+            );
             navigate('/apps/content');
           }}
           className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4 max-w-xl"

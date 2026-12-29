@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
 import { Can } from '../../components/auth/Can';
+import { ConfirmDialog } from '../../components/shell/ConfirmDialog';
+import { formatStockMovementSuccessMessage } from '../../utils/toast';
 import {
   fetchStockArticles,
   fetchStockInventory,
@@ -653,6 +655,11 @@ export function NeonStockArticlesPage() {
     e.preventDefault();
     setSaving(true);
     setFormError(null);
+    const labelRef = editingRef || form.reference.trim();
+    const toastId = showToast(
+      editingRef ? `Mise à jour de l’article ${labelRef}...` : `Ajout de l’article ${labelRef}...`,
+      'loading'
+    );
     const token = getAuthToken();
     const res = editingRef
       ? await putStockArticle(token, editingRef, form, logoutCompany)
@@ -661,11 +668,18 @@ export function NeonStockArticlesPage() {
 
     if (!res.ok) {
       setFormError(res.error.message);
+      showToast(res.error.message, 'error', { id: toastId });
       return;
     }
 
     setModalOpen(false);
-    showToast(editingRef ? `Article ${editingRef} mis à jour.` : `Article ${res.data.item.reference} ajouté.`);
+    showToast(
+      editingRef
+        ? `Article ${editingRef} mis à jour.`
+        : `Article ${res.data.item.reference} ajouté au catalogue.`,
+      'success',
+      { id: toastId }
+    );
     await load();
   };
 
@@ -967,7 +981,7 @@ export function NeonStockArticlesPage() {
 }
 
 export function NeonStockMovementsPage({ mode }: { mode: 'entree' | 'sortie' }) {
-  const { getAuthToken, logoutCompany, navigate, showToast } = useAurora();
+  const { getAuthToken, logoutCompany, navigate, showToast, settings } = useAurora();
   const isEntry = mode === 'entree';
   const activePath = isEntry ? '/stock/entrees' : '/stock/sorties';
 
@@ -1025,13 +1039,20 @@ export function NeonStockMovementsPage({ mode }: { mode: 'entree' | 'sortie' }) 
     e.preventDefault();
     setSubmitting(true);
     setSubmitError(null);
+    const cleanRef = reference.trim();
+    const qtyNum = Number(quantite);
+    const selectedArticle = articles.find((a) => a.reference === cleanRef);
+    const toastId = showToast(
+      isEntry ? `Enregistrement de l’entrée (${cleanRef})...` : `Enregistrement de la sortie (${cleanRef})...`,
+      'loading'
+    );
 
     const res = await postStockMovement(
       getAuthToken(),
       {
-        reference: reference.trim(),
+        reference: cleanRef,
         type: mode,
-        quantite: Number(quantite),
+        quantite: qtyNum,
         date_mouvement: dateMouvement,
         remarque: remarque.trim(),
       },
@@ -1042,12 +1063,39 @@ export function NeonStockMovementsPage({ mode }: { mode: 'entree' | 'sortie' }) 
     if (!res.ok) {
       // Preserve exact database message, including "Stock insuffisant"
       setSubmitError(res.error.message);
+      showToast(res.error.message, 'error', { id: toastId });
       return;
+    }
+
+    // Fetch updated remaining stock directly from server view
+    let stockRestant: number | null = null;
+    let unite = selectedArticle?.unite || res.data.item.unite || null;
+    const invRes = await fetchStockInventory(
+      getAuthToken(),
+      { q: cleanRef, pageSize: 5 },
+      logoutCompany
+    );
+    if (invRes.ok) {
+      const match = invRes.data.items.find((i) => i.reference === cleanRef);
+      if (match) {
+        stockRestant = Number(match.stock_final);
+        unite = match.unite || unite;
+      }
     }
 
     setRemarque('');
     setQuantite('1');
-    showToast(isEntry ? 'Entrée de stock enregistrée.' : 'Sortie de stock enregistrée.');
+    showToast(
+      formatStockMovementSuccessMessage({
+        type: mode,
+        quantite: qtyNum,
+        unite,
+        stockRestant,
+        lang: settings.language,
+      }),
+      'success',
+      { id: toastId }
+    );
     await load();
   };
 
@@ -1336,6 +1384,10 @@ export function NeonStockInventoryPage() {
   }, [load]);
 
   const handleExportCsv = () => {
+    if (items.length === 0) {
+      showToast('Aucun article affiché à exporter.', 'warning');
+      return;
+    }
     const header = 'reference;designation;categorie;emplacement;stock_initial;entrees;sorties;stock_final;statut';
     const rows = items.map((i) =>
       [
@@ -1357,7 +1409,7 @@ export function NeonStockInventoryPage() {
     a.download = `inventaire-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Export CSV généré.');
+    showToast(`Export CSV téléchargé (${items.length} ligne(s)).`, 'success');
   };
 
   return (
@@ -1796,6 +1848,7 @@ export function NeonStockImportPage() {
   const [excelImporting, setExcelImporting] = useState(false);
   const [excelError, setExcelError] = useState<string | null>(null);
   const [excelResult, setExcelResult] = useState<WorkbookImportResult | null>(null);
+  const [confirmExcelOpen, setConfirmExcelOpen] = useState(false);
 
   // CSV fallback mode state
   const [rawText, setRawText] = useState(
@@ -1803,6 +1856,7 @@ export function NeonStockImportPage() {
   );
   const [csvImporting, setCsvImporting] = useState(false);
   const [csvError, setCsvError] = useState<string | null>(null);
+  const [confirmCsvOpen, setConfirmCsvOpen] = useState(false);
   const [csvResult, setCsvResult] = useState<{ importedCount: number; errors: Array<{ row: number; error: string }> } | null>(
     null
   );
@@ -1823,34 +1877,53 @@ export function NeonStockImportPage() {
       const parsed = await parseGestionWorkbookFile(file);
       setWorkbookData(parsed);
       setPreviewTab(parsed.errorCount > 0 ? 'issues' : 'articles');
-      showToast(`Fichier ${file.name} analysé.`);
+      if (parsed.errorCount > 0) {
+        showToast(
+          `Fichier ${file.name} analysé avec ${parsed.errorCount} erreur(s) à vérifier avant import.`,
+          'warning'
+        );
+      } else {
+        showToast(
+          `Fichier ${file.name} prêt : ${parsed.articles.length} article(s), ${parsed.entrees.length} entrée(s), ${parsed.sorties.length} sortie(s).`,
+          'success'
+        );
+      }
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Impossible de lire ce classeur Excel.';
       setWorkbookData(null);
-      setExcelError(err instanceof Error ? err.message : 'Impossible de lire ce classeur Excel.');
+      setExcelError(msg);
+      showToast(msg, 'error');
     } finally {
       setParsing(false);
     }
   };
 
-  const handleValidateExcelImport = async () => {
+  const requestExcelImport = () => {
     if (!workbookData) return;
     const totalValid =
       workbookData.articles.length + workbookData.entrees.length + workbookData.sorties.length;
     if (totalValid === 0) {
       setExcelError('Aucune ligne valide à importer.');
+      showToast('Aucune ligne valide à importer.', 'warning');
       return;
     }
     if (workbookData.errorCount > 0 && !allowImportWithErrors) {
       setExcelError(
         'Corrigez les erreurs dans votre fichier ou cochez la confirmation pour importer uniquement les lignes valides.'
       );
+      showToast('Veuillez d’abord confirmer l’import malgré les erreurs détectées.', 'warning');
       setPreviewTab('issues');
       return;
     }
+    setConfirmExcelOpen(true);
+  };
 
+  const executeExcelImport = async () => {
+    if (!workbookData) return;
     setExcelImporting(true);
     setExcelError(null);
     setExcelResult(null);
+    const toastId = showToast('Import Excel transactionnel en cours...', 'loading');
 
     const res = await postStockWorkbookImport(
       getAuthToken(),
@@ -1886,15 +1959,25 @@ export function NeonStockImportPage() {
     );
 
     setExcelImporting(false);
+    setConfirmExcelOpen(false);
     if (!res.ok) {
       setExcelError(res.error.message);
+      showToast(res.error.message, 'error', { id: toastId });
       return;
     }
 
     setExcelResult(res.data);
-    const totalInserted = res.data.entreesInserted + res.data.sortiesInserted;
+    const totalImported = res.data.articlesCount + res.data.entreesInserted + res.data.sortiesInserted;
+    const totalSkipped =
+      res.data.entreesSkipped +
+      res.data.sortiesSkipped +
+      workbookData.ignoredMovementRowsWithoutRef.entrees +
+      workbookData.ignoredMovementRowsWithoutRef.sorties;
+    const errorCount = workbookData.errorCount;
     showToast(
-      `Import terminé : ${res.data.articlesCount} article(s), ${totalInserted} nouveau(x) mouvement(s).`
+      `Import terminé : ${totalImported} importé(s), ${totalSkipped} ignoré(s), ${errorCount} erreur(s).`,
+      errorCount > 0 ? 'warning' : 'success',
+      { id: toastId }
     );
   };
 
@@ -1908,26 +1991,42 @@ export function NeonStockImportPage() {
     setCsvError(null);
   };
 
-  const handleCsvImport = async () => {
+  const requestCsvImport = () => {
     if (csvParsed.errors.length > 0) {
-      setCsvError(`Ligne ${csvParsed.errors[0].row} : ${csvParsed.errors[0].error}`);
+      const msg = `Ligne ${csvParsed.errors[0].row} : ${csvParsed.errors[0].error}`;
+      setCsvError(msg);
+      showToast(msg, 'error');
       return;
     }
     if (csvParsed.rows.length === 0) {
-      setCsvError('Aucune ligne valide détectée. Vérifiez les colonnes reference et designation.');
+      const msg = 'Aucune ligne valide détectée. Vérifiez les colonnes reference et designation.';
+      setCsvError(msg);
+      showToast(msg, 'warning');
       return;
     }
+    setConfirmCsvOpen(true);
+  };
+
+  const executeCsvImport = async () => {
     setCsvImporting(true);
     setCsvError(null);
     setCsvResult(null);
+    const toastId = showToast('Import CSV en cours...', 'loading');
     const res = await postStockImport(getAuthToken(), csvParsed.rows, logoutCompany);
     setCsvImporting(false);
+    setConfirmCsvOpen(false);
     if (!res.ok) {
       setCsvError(res.error.message);
+      showToast(res.error.message, 'error', { id: toastId });
       return;
     }
     setCsvResult(res.data);
-    showToast(`${res.data.importedCount} article(s) importé(s) dans Neon.`);
+    const errCount = res.data.errors.length;
+    showToast(
+      `Import CSV terminé : ${res.data.importedCount} importé(s), ${errCount} erreur(s).`,
+      errCount > 0 ? 'warning' : 'success',
+      { id: toastId }
+    );
   };
 
   const totalExcelValid = workbookData
@@ -2028,7 +2127,7 @@ export function NeonStockImportPage() {
                     <CheckCircle2 className="w-4 h-4" />
                     Import transactionnel réussi ({excelResult.batchCount} lot(s) exécuté(s))
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
                     <div className="p-3 rounded-lg bg-white/80 dark:bg-slate-900/40 border border-emerald-200/70 dark:border-emerald-800/60">
                       <div className="text-[11px] text-slate-500">Articles créés / mis à jour</div>
                       <div className="text-lg font-bold tabular-nums text-slate-900 dark:text-white">
@@ -2038,26 +2137,51 @@ export function NeonStockImportPage() {
                     <div className="p-3 rounded-lg bg-white/80 dark:bg-slate-900/40 border border-emerald-200/70 dark:border-emerald-800/60">
                       <div className="text-[11px] text-slate-500">Entrées</div>
                       <div className="text-lg font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                        {excelResult.entreesInserted} insérée(s)
+                        {excelResult.entreesInserted} importée(s)
                       </div>
-                      {excelResult.entreesSkipped > 0 && (
-                        <div className="text-[11px] text-slate-500 tabular-nums">
-                          {excelResult.entreesSkipped} doublon(s) ignoré(s)
-                        </div>
-                      )}
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        {excelResult.entreesSkipped} doublon(s) ignoré(s)
+                      </div>
                     </div>
                     <div className="p-3 rounded-lg bg-white/80 dark:bg-slate-900/40 border border-emerald-200/70 dark:border-emerald-800/60">
                       <div className="text-[11px] text-slate-500">Sorties</div>
                       <div className="text-lg font-bold tabular-nums text-rose-700 dark:text-rose-400">
-                        {excelResult.sortiesInserted} insérée(s)
+                        {excelResult.sortiesInserted} importée(s)
                       </div>
-                      {excelResult.sortiesSkipped > 0 && (
-                        <div className="text-[11px] text-slate-500 tabular-nums">
-                          {excelResult.sortiesSkipped} doublon(s) ignoré(s)
-                        </div>
-                      )}
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        {excelResult.sortiesSkipped} doublon(s) ignoré(s)
+                      </div>
+                    </div>
+                    <div className="p-3 rounded-lg bg-white/80 dark:bg-slate-900/40 border border-amber-200/70 dark:border-amber-800/60">
+                      <div className="text-[11px] text-slate-500">Erreurs détectées</div>
+                      <div className="text-lg font-bold tabular-nums text-amber-700 dark:text-amber-400">
+                        {workbookData ? workbookData.errorCount : 0}
+                      </div>
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        {workbookData
+                          ? workbookData.ignoredMovementRowsWithoutRef.entrees +
+                            workbookData.ignoredMovementRowsWithoutRef.sorties
+                          : 0}{' '}
+                        ligne(s) sans réf. ignorée(s)
+                      </div>
                     </div>
                   </div>
+                  {workbookData && workbookData.issues.filter((i) => i.severity === 'error').length > 0 && (
+                    <div className="pt-2 border-t border-emerald-200/70 dark:border-emerald-800/60 space-y-1">
+                      <div className="text-[11px] font-bold text-rose-700 dark:text-rose-300">
+                        Détail des erreurs exclues (numéros de ligne) :
+                      </div>
+                      <ul className="list-disc pl-5 text-[11px] text-rose-700 dark:text-rose-300 space-y-0.5 max-h-40 overflow-y-auto">
+                        {workbookData.issues
+                          .filter((i) => i.severity === 'error')
+                          .map((issue, idx) => (
+                            <li key={`sum-${issue.sheet}-${issue.row}-${idx}`}>
+                              [{issue.sheet}] Ligne {issue.row > 0 ? issue.row : '—'} : {issue.message}
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2359,7 +2483,7 @@ export function NeonStockImportPage() {
                           totalExcelValid === 0 ||
                           (workbookData.errorCount > 0 && !allowImportWithErrors)
                         }
-                        onClick={() => void handleValidateExcelImport()}
+                        onClick={requestExcelImport}
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold disabled:opacity-50"
                       >
                         <Upload className="w-3.5 h-3.5" />
@@ -2425,7 +2549,7 @@ export function NeonStockImportPage() {
                 <button
                   type="button"
                   disabled={csvImporting || csvParsed.rows.length === 0 || csvParsed.errors.length > 0}
-                  onClick={() => void handleCsvImport()}
+                  onClick={requestCsvImport}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold disabled:opacity-50"
                 >
                   <Upload className="w-3.5 h-3.5" />
@@ -2435,6 +2559,52 @@ export function NeonStockImportPage() {
             </div>
           )}
         </Can>
+
+        <ConfirmDialog
+          open={Boolean(workbookData && confirmExcelOpen)}
+          title="Confirmer l’import Excel"
+          description={
+            workbookData ? (
+              <div className="space-y-1.5">
+                <p>
+                  Vous êtes sur le point d’importer dans votre base de données :
+                </p>
+                <ul className="list-disc pl-5 space-y-0.5 font-medium text-slate-800 dark:text-slate-100">
+                  <li>{workbookData.articles.length} article(s)</li>
+                  <li>{workbookData.entrees.length} entrée(s) de stock</li>
+                  <li>{workbookData.sorties.length} sortie(s) de stock</li>
+                </ul>
+                {workbookData.errorCount > 0 && (
+                  <p className="text-amber-700 dark:text-amber-300 font-medium">
+                    {workbookData.errorCount} ligne(s) en erreur seront exclues de l’import.
+                  </p>
+                )}
+              </div>
+            ) : null
+          }
+          confirmLabel="Lancer l’import"
+          tone={workbookData && workbookData.errorCount > 0 ? 'warning' : 'primary'}
+          icon="upload"
+          loading={excelImporting}
+          onCancel={() => setConfirmExcelOpen(false)}
+          onConfirm={() => void executeExcelImport()}
+        />
+
+        <ConfirmDialog
+          open={confirmCsvOpen}
+          title="Confirmer l’import CSV"
+          description={
+            <p>
+              Voulez-vous importer <strong className="text-slate-900 dark:text-white">{csvParsed.rows.length} article(s)</strong> dans votre catalogue Neon ? Les références existantes seront mises à jour.
+            </p>
+          }
+          confirmLabel="Importer"
+          tone="primary"
+          icon="upload"
+          loading={csvImporting}
+          onCancel={() => setConfirmCsvOpen(false)}
+          onConfirm={() => void executeCsvImport()}
+        />
       </div>
     </div>
   );

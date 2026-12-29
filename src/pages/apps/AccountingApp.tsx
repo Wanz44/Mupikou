@@ -68,7 +68,15 @@ export function AccountingApp({ subRoute }: { subRoute: string }) {
       account,
     });
     setDescription('');
-    showToast(tr('Accounting entry posted', 'Écriture comptable enregistrée', 'Asiento contable registrado', 'Buchungssatz erfasst'));
+    showToast(
+      tr(
+        'Accounting entry saved locally (pending server sync).',
+        'Écriture enregistrée localement (en attente de synchronisation serveur).',
+        'Asiento guardado localmente (pendiente de sincronización).',
+        'Buchung lokal gespeichert (Synchronisation ausstehend).'
+      ),
+      'warning'
+    );
   };
 
   const tabBar = (
@@ -320,7 +328,15 @@ export function AccountingApp({ subRoute }: { subRoute: string }) {
                         type="button"
                         onClick={() => {
                           toggleReconcileEntry(entry.id);
-                          showToast(tr('Reconciliation status updated', 'Statut de rapprochement mis à jour', 'Estado actualizado', 'Status aktualisiert'));
+                          showToast(
+                            tr(
+                              'Reconciliation status updated locally (pending server sync).',
+                              'Statut de rapprochement modifié localement (en attente de synchronisation serveur).',
+                              'Estado actualizado localmente.',
+                              'Status lokal aktualisiert.'
+                            ),
+                            'warning'
+                          );
                         }}
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
                           entry.reconciled

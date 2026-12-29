@@ -172,11 +172,12 @@ export function StockMovementsView({
     setReason('');
     showToast(
       tr(
-        `Movement recorded for ${prod.sku}`,
-        `Mouvement enregistré pour ${prod.sku}`,
-        `Movimiento registrado para ${prod.sku}`,
-        `Bewegung für ${prod.sku} erfasst`
-      )
+        `Movement saved locally for ${prod.sku} (pending server sync).`,
+        `Mouvement enregistré localement pour ${prod.sku} (en attente de synchronisation).`,
+        `Movimiento guardado localmente para ${prod.sku}.`,
+        `Bewegung lokal für ${prod.sku} gespeichert.`
+      ),
+      'warning'
     );
   };
 
@@ -401,11 +402,12 @@ export function WarehousesTransferView({ tabBar }: { tabBar: React.ReactNode }) 
     if (fromHub === toHub) {
       showToast(
         tr(
-          'Source and destination warehouses must differ',
-          'Les entrepôts source et destination doivent être différents',
-          'Los almacenes deben ser distintos',
-          'Quell- und Ziellager müssen unterschiedlich sein'
-        )
+          'Source and destination warehouses must differ.',
+          'Les entrepôts source et destination doivent être différents. Choisissez un autre entrepôt.',
+          'Los almacenes deben ser distintos.',
+          'Quell- und Ziellager müssen unterschiedlich sein.'
+        ),
+        'warning'
       );
       return;
     }
@@ -414,20 +416,22 @@ export function WarehousesTransferView({ tabBar }: { tabBar: React.ReactNode }) 
       setReason('');
       showToast(
         tr(
-          `Transferred ${moved} units (${fromHub} -> ${toHub})`,
-          `${moved} unités transférées (${fromHub} -> ${toHub})`,
-          `${moved} unidades transferidas (${fromHub} -> ${toHub})`,
-          `${moved} Einheiten umgelagert (${fromHub} -> ${toHub})`
-        )
+          `Transfer of ${moved} unit(s) saved locally (${fromHub} -> ${toHub}, pending sync).`,
+          `Transfert de ${moved} unité(s) enregistré localement (${fromHub} -> ${toHub}, sync en attente).`,
+          `Transferencia de ${moved} unidad(es) guardada localmente.`,
+          `Umlagerung von ${moved} Stk. lokal gespeichert.`
+        ),
+        'warning'
       );
     } else {
       showToast(
         tr(
-          `No stock available in ${fromHub}`,
-          `Aucun stock disponible à ${fromHub}`,
-          `Sin stock disponible en ${fromHub}`,
-          `Kein Bestand in ${fromHub} verfügbar`
-        )
+          `Insufficient stock in ${fromHub}. Check available quantity before transferring.`,
+          `Stock insuffisant à ${fromHub}. Vérifiez la quantité disponible avant de transférer.`,
+          `Stock insuficiente en ${fromHub}.`,
+          `Unzureichender Bestand in ${fromHub}.`
+        ),
+        'error'
       );
     }
   };
@@ -642,11 +646,12 @@ export function PurchaseOrdersView({ tabBar }: { tabBar: React.ReactNode }) {
     });
     showToast(
       tr(
-        `Purchase Order ${created.id} created`,
-        `Bon de commande ${created.id} créé`,
-        `Orden de compra ${created.id} creada`,
-        `Bestellauftrag ${created.id} erstellt`
-      )
+        `Purchase Order ${created.id} saved locally (pending server sync).`,
+        `Bon de commande ${created.id} ajouté localement (en attente de synchronisation).`,
+        `Orden de compra ${created.id} guardada localmente.`,
+        `Bestellauftrag ${created.id} lokal gespeichert.`
+      ),
+      'warning'
     );
   };
 
@@ -670,11 +675,12 @@ export function PurchaseOrdersView({ tabBar }: { tabBar: React.ReactNode }) {
     });
     showToast(
       tr(
-        `Purchase Order ${created.id} submitted`,
-        `Bon de commande ${created.id} validé`,
-        `Orden de compra ${created.id} enviada`,
-        `Bestellauftrag ${created.id} gesendet`
-      )
+        `Purchase Order ${created.id} saved locally (pending server sync).`,
+        `Bon de commande ${created.id} enregistré localement (en attente de synchronisation).`,
+        `Orden de compra ${created.id} guardada localmente.`,
+        `Bestellauftrag ${created.id} lokal gespeichert.`
+      ),
+      'warning'
     );
   };
 
@@ -869,11 +875,12 @@ export function PurchaseOrdersView({ tabBar }: { tabBar: React.ReactNode }) {
                             receivePurchaseOrder(po.id);
                             showToast(
                               tr(
-                                `Shipment ${po.id} received into ${po.warehouse}`,
-                                `Livraison ${po.id} réceptionnée à ${po.warehouse}`,
-                                `Envío ${po.id} recibido en ${po.warehouse}`,
-                                `Lieferung ${po.id} in ${po.warehouse} eingebucht`
-                              )
+                                `Shipment ${po.id} received locally into ${po.warehouse} (pending sync).`,
+                                `Livraison ${po.id} réceptionnée localement à ${po.warehouse} (sync en attente).`,
+                                `Envío ${po.id} recibido localmente.`,
+                                `Lieferung ${po.id} lokal eingebucht.`
+                              ),
+                              'warning'
                             );
                           }}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:opacity-95"

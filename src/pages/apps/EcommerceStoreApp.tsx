@@ -107,7 +107,10 @@ export function EcommerceStoreApp({ subRoute, paramId }: { subRoute: string; par
                     quantity: 1,
                     image: activeProduct.image,
                   });
-                  showToast(`${tr('Added to cart:', 'Ajouté au panier :', 'Añadido al carrito:', 'In den Warenkorb:')} ${activeProduct.name}`);
+                  showToast(
+                    `${tr('Added to local cart:', 'Ajouté au panier local :', 'Añadido al carrito local:', 'In lokalen Warenkorb:')} ${activeProduct.name}`,
+                    'warning'
+                  );
                 }}
                 className="flex-1 px-5 py-3 rounded-xl bg-[var(--aurora-primary)] text-white text-sm font-semibold hover:opacity-95"
               >
@@ -210,9 +213,17 @@ export function EcommerceStoreApp({ subRoute, paramId }: { subRoute: string; par
                 onClick={() => {
                   if (promoCode.trim().toUpperCase() === 'AURORA10') {
                     setDiscountPct(10);
-                    showToast(tr('10% promo applied', 'Code promo -10 % appliqué', 'Descuento del 10 % aplicado', '10 % Rabatt angewendet'));
+                    showToast(
+                      tr(
+                        '10% promo applied locally (demo checkout).',
+                        'Code promo -10 % appliqué localement (paiement simulé).',
+                        'Descuento del 10 % aplicado localmente.',
+                        '10 % Rabatt lokal angewendet.'
+                      ),
+                      'warning'
+                    );
                   } else {
-                    showToast(tr('Try promo code AURORA10', 'Essayez le code promo AURORA10', 'Prueba el código AURORA10', 'Code AURORA10 testen'));
+                    showToast(tr('Try promo code AURORA10', 'Code promo invalide. Essayez AURORA10.', 'Código inválido. Prueba AURORA10.', 'Ungültiger Code. AURORA10 testen.'), 'warning');
                   }
                 }}
                 className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold"
@@ -521,7 +532,10 @@ export function EcommerceStoreApp({ subRoute, paramId }: { subRoute: string; par
                   type="button"
                   onClick={() => {
                     addToCart({ productId: p.id, name: p.name, price: p.price, quantity: 1, image: p.image });
-                    showToast(`${tr('Added to cart:', 'Ajouté au panier :', 'Añadido al carrito:', 'In den Warenkorb:')} ${p.name}`);
+                    showToast(
+                      `${tr('Added to local cart:', 'Ajouté au panier local :', 'Añadido al carrito local:', 'In lokalen Warenkorb:')} ${p.name}`,
+                      'warning'
+                    );
                   }}
                   className="px-3 py-1.5 rounded-lg bg-[var(--aurora-primary-soft)] text-[var(--aurora-primary)] text-xs font-semibold hover:bg-[var(--aurora-primary)] hover:text-white transition-colors"
                 >

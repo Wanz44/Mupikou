@@ -56,6 +56,13 @@ import {
   type ManufacturingOrder,
 } from '../utils/rbac';
 import { tx } from '../utils/i18n';
+import {
+  formatUserErrorMessage,
+  getDefaultToastDuration,
+  type ShowToastOptions,
+  type ToastItem,
+  type ToastType,
+} from '../utils/toast';
 
 export type NavMenuType = 'combo' | 'sidenav' | 'topnav';
 export type SidenavShape = 'default' | 'slim' | 'stacked';
@@ -222,7 +229,9 @@ interface AuroraContextValue {
   timerSeconds: number;
   resetTimer: () => void;
   toastMessage: string | null;
-  showToast: (msg: string) => void;
+  toasts: ToastItem[];
+  showToast: (msg: string, type?: ToastType, options?: ShowToastOptions) => string;
+  dismissToast: (id?: string) => void;
   tr: (en: string, fr: string, es?: string, de?: string) => string;
   syncState: {
     isOnline: boolean;
@@ -391,7 +400,9 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
 
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerSeconds, setTimerSeconds] = useState(0);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastTimersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const toastMessage = toasts.length > 0 ? toasts[toasts.length - 1].message : null;
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -463,8 +474,67 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     [activeRole]
   );
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
+  const dismissToast = useCallback((id?: string) => {
+    if (!id) {
+      toastTimersRef.current.forEach((timer) => clearTimeout(timer));
+      toastTimersRef.current.clear();
+      setToasts([]);
+      return;
+    }
+    const timer = toastTimersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const showToast = useCallback(
+    (msg: string, type: ToastType = 'success', options?: ShowToastOptions): string => {
+      const id = options?.id || `toast-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+      const sanitizedMsg =
+        type === 'error' ? formatUserErrorMessage(msg, settings.language) : msg;
+      const durationMs =
+        options && 'durationMs' in options
+          ? options.durationMs ?? null
+          : getDefaultToastDuration(type);
+
+      const existingTimer = toastTimersRef.current.get(id);
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+        toastTimersRef.current.delete(id);
+      }
+
+      setToasts((prev) => {
+        const nextItem: ToastItem = { id, message: sanitizedMsg, type, durationMs };
+        const idx = prev.findIndex((t) => t.id === id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = nextItem;
+          return copy;
+        }
+        return [...prev.slice(-3), nextItem];
+      });
+
+      if (durationMs !== null && durationMs > 0) {
+        const timer = setTimeout(() => {
+          toastTimersRef.current.delete(id);
+          setToasts((prev) => prev.filter((t) => t.id !== id));
+        }, durationMs);
+        toastTimersRef.current.set(id, timer);
+      }
+
+      return id;
+    },
+    [settings.language]
+  );
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
   }, []);
 
   const tr = useCallback(
@@ -475,12 +545,6 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const queueSyncOp = useCallback((entity: SyncEntity, action: string, summary: string) => {
     setPendingQueue((prev) => enqueueSyncOperation(prev, { entity, action, summary }));
   }, []);
-
-  useEffect(() => {
-    if (!toastMessage) return;
-    const t = setTimeout(() => setToastMessage(null), 2800);
-    return () => clearTimeout(t);
-  }, [toastMessage]);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -761,10 +825,11 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           showToast(
             tr(
               'Offline: changes saved locally and queued for sync.',
-              'Hors ligne : modifications enregistrées en local et mises en file d’attente.',
+              'Hors ligne : vos modifications sont gardées en local et seront synchronisées dès le retour de la connexion.',
               'Sin conexión: cambios guardados localmente en cola.',
               'Offline: Änderungen lokal gespeichert und zur Synchronisierung vorgemerkt.'
-            )
+            ),
+            'warning'
           );
         }
         return;
@@ -776,11 +841,33 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
 
       // Strictly block any sync before the connected company's workspace state is loaded
       if (!isSyncAllowedForScope({ authScope, loadedScope: loadedScopeRef.current, hasToken: Boolean(activeToken) })) {
+        if (manual) {
+          showToast(
+            tr(
+              'Workspace is still loading. Please try again in a moment.',
+              'L’espace entreprise est en cours de chargement. Réessayez dans un instant.',
+              'El espacio todavía está cargando. Inténtalo en un momento.',
+              'Der Arbeitsbereich wird noch geladen. Bitte kurz warten.'
+            ),
+            'warning'
+          );
+        }
         return;
       }
 
       const activeWorkspaceId = activeUser!.workspaceId;
       const syncScopeAtStart = authScope;
+      const syncToastId = manual
+        ? showToast(
+            tr(
+              'Synchronizing workspace...',
+              'Synchronisation en cours...',
+              'Sincronizando espacio...',
+              'Arbeitsbereich wird synchronisiert...'
+            ),
+            'loading'
+          )
+        : undefined;
 
       syncInFlightRef.current = true;
       setIsSyncing(true);
@@ -792,17 +879,22 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           credentials: 'same-origin',
           headers: authHeaders,
         });
-        if (loadedScopeRef.current !== syncScopeAtStart) return;
+        if (loadedScopeRef.current !== syncScopeAtStart) {
+          if (syncToastId) dismissToast(syncToastId);
+          return;
+        }
         if (pullRes.status === 401) {
           clearSessionAndResetState();
           if (manual) {
             showToast(
               tr(
-                'Session expired. Please sign in again.',
-                'Session expirée. Veuillez vous reconnecter.',
-                'Sesión expirada. Inicia sesión de nuevo.',
-                'Sitzung abgelaufen. Bitte erneut anmelden.'
-              )
+                'Your session has expired. Please sign in again.',
+                'Votre session a expiré. Reconnectez-vous pour synchroniser.',
+                'Tu sesión ha expirado. Inicia sesión de nuevo.',
+                'Ihre Sitzung ist abgelaufen. Bitte erneut anmelden.'
+              ),
+              'error',
+              { id: syncToastId }
             );
           }
           return;
@@ -817,7 +909,10 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           version: number;
           updatedAt: string | null;
         };
-        if (loadedScopeRef.current !== syncScopeAtStart) return;
+        if (loadedScopeRef.current !== syncScopeAtStart) {
+          if (syncToastId) dismissToast(syncToastId);
+          return;
+        }
 
         const localSnapshot = snapshotRef.current;
         const currentQueue = pendingQueueRef.current;
@@ -843,11 +938,13 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
           if (manual) {
             showToast(
               tr(
-                'Workspace synchronized from cloud.',
-                'Espace synchronisé depuis le cloud.',
-                'Espacio sincronizado desde la nube.',
-                'Arbeitsbereich aus der Cloud synchronisiert.'
-              )
+                'Workspace synchronized from server.',
+                'Espace synchronisé depuis le serveur.',
+                'Espacio sincronizado desde el servidor.',
+                'Arbeitsbereich vom Server synchronisiert.'
+              ),
+              'success',
+              { id: syncToastId }
             );
           }
           return;
@@ -879,14 +976,20 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
               pendingOperations: batchOps,
             }),
           });
-          if (loadedScopeRef.current !== syncScopeAtStart) return;
+          if (loadedScopeRef.current !== syncScopeAtStart) {
+            if (syncToastId) dismissToast(syncToastId);
+            return;
+          }
 
           if (pushRes.status === 409) {
             const conflictData = (await pushRes.json()) as {
               serverVersion?: number;
               serverSnapshot?: Partial<WorkspaceSnapshot> | null;
             };
-            if (loadedScopeRef.current !== syncScopeAtStart) return;
+            if (loadedScopeRef.current !== syncScopeAtStart) {
+              if (syncToastId) dismissToast(syncToastId);
+              return;
+            }
             const mergedSnapshot = mergeConflictingSnapshots(payloadSnapshot, conflictData.serverSnapshot);
             applyRemoteSnapshot(mergedSnapshot);
             payloadSnapshot = mergedSnapshot;
@@ -906,17 +1009,42 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
                 pendingOperations: batchOps,
               }),
             });
-            if (loadedScopeRef.current !== syncScopeAtStart) return;
+            if (loadedScopeRef.current !== syncScopeAtStart) {
+              if (syncToastId) dismissToast(syncToastId);
+              return;
+            }
           }
 
           if (pushRes.status === 401) {
             clearSessionAndResetState();
+            if (manual) {
+              showToast(
+                tr(
+                  'Your session has expired. Please sign in again.',
+                  'Votre session a expiré. Reconnectez-vous pour continuer.',
+                  'Tu sesión ha expirado. Inicia sesión de nuevo.',
+                  'Ihre Sitzung ist abgelaufen. Bitte erneut anmelden.'
+                ),
+                'error',
+                { id: syncToastId }
+              );
+            }
             return;
           }
           if (pushRes.status === 403) {
             const errBody = (await pushRes.json().catch(() => ({}))) as { error?: string };
             if (manual) {
-              showToast(errBody.error || tr('Permission denied for sync.', 'Permission refusée pour la synchronisation.'));
+              showToast(
+                errBody.error ||
+                  tr(
+                    'Permission denied for synchronization.',
+                    'Permission refusée pour la synchronisation. Contactez un administrateur.',
+                    'Permiso denegado para la sincronización.',
+                    'Keine Berechtigung für die Synchronisierung.'
+                  ),
+                'error',
+                { id: syncToastId }
+              );
             }
             return;
           }
@@ -927,7 +1055,10 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
             syncedAt: string;
             version: number;
           };
-          if (loadedScopeRef.current !== syncScopeAtStart) return;
+          if (loadedScopeRef.current !== syncScopeAtStart) {
+            if (syncToastId) dismissToast(syncToastId);
+            return;
+          }
 
           setPendingQueue((prev) => removeAckedOperations(prev, ackedIds));
           setSyncMeta((prev) => ({
@@ -943,17 +1074,19 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
             showToast(
               pushData.configured
                 ? tr(
-                    'Synced with Neon PostgreSQL & local cache.',
-                    'Synchronisé avec Neon PostgreSQL et le cache local.',
-                    'Sincronizado con Neon PostgreSQL y caché local.',
-                    'Mit Neon PostgreSQL und lokalem Cache synchronisiert.'
+                    'Workspace synchronized with the server.',
+                    'Synchronisation confirmée avec la base de données.',
+                    'Sincronización confirmada con la base de datos.',
+                    'Synchronisierung mit der Datenbank bestätigt.'
                   )
                 : tr(
-                    'Saved locally & synced to session workspace.',
-                    'Sauvegardé en local et synchronisé sur l’espace.',
-                    'Guardado localmente y sincronizado.',
-                    'Lokal gespeichert und mit Sitzung synchronisiert.'
-                  )
+                    'Saved locally only (database not configured).',
+                    'Sauvegardé localement uniquement : la base distante n’est pas encore configurée.',
+                    'Guardado solo localmente (base no configurada).',
+                    'Nur lokal gespeichert (Datenbank nicht konfiguriert).'
+                  ),
+              pushData.configured ? 'success' : 'warning',
+              { id: syncToastId }
             );
           }
         } else {
@@ -968,21 +1101,29 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
             showToast(
               tr(
                 'Already up to date.',
-                'Déjà à jour.',
-                'Ya actualizado.',
-                'Bereits aktuell.'
-              )
+                'Toutes les données sont déjà à jour.',
+                'Todos los datos están al día.',
+                'Alle Daten sind bereits aktuell.'
+              ),
+              'success',
+              { id: syncToastId }
             );
           }
         }
-      } catch {
-        // Keep mutations safely in scoped localStorage queue while offline or unreachable
+      } catch (err) {
+        if (manual) {
+          showToast(
+            err instanceof Error ? err.message : 'network error',
+            'error',
+            { id: syncToastId }
+          );
+        }
       } finally {
         syncInFlightRef.current = false;
         setIsSyncing(false);
       }
     },
-    [applyRemoteSnapshot, clearSessionAndResetState, showToast, tr]
+    [applyRemoteSnapshot, clearSessionAndResetState, dismissToast, showToast, tr]
   );
 
   const syncNow = useCallback(
@@ -2117,7 +2258,9 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         timerSeconds,
         resetTimer,
         toastMessage,
+        toasts,
         showToast,
+        dismissToast,
         tr,
         syncState,
         syncNow,

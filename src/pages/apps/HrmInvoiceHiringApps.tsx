@@ -56,7 +56,15 @@ export function HrmApp({ subRoute }: { subRoute: string }) {
                 if (!newGoalTitle.trim()) return;
                 setGoals((g) => [{ id: `G-${Date.now()}`, titleEn: newGoalTitle.trim(), titleFr: newGoalTitle.trim(), owner: 'Captain', progress: 10, status: 'In Progress' }, ...g]);
                 setNewGoalTitle('');
-                showToast(tr('Performance goal added', 'Objectif ajouté', 'Objetivo añadido', 'Ziel hinzugefügt'));
+                showToast(
+                  tr(
+                    'Simulation only: goal is local only (not saved to the server).',
+                    'Action simulée : objectif affiché localement (non enregistré sur le serveur).',
+                    'Simulación: objetivo no guardado en el servidor.',
+                    'Simulation: Ziel nicht auf dem Server gespeichert.'
+                  ),
+                  'warning'
+                );
                 navigate('/apps/hrm/performance/goals');
               }}
               className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4"
@@ -130,7 +138,15 @@ export function HrmApp({ subRoute }: { subRoute: string }) {
               type="button"
               onClick={() => {
                 payroll.forEach((p) => updatePayrollStatus(p.id, 'Paid'));
-                showToast(tr('All pending payroll entries disbursed', 'Tous les bulletins en attente ont été versés', 'Todas las nóminas pendientes pagadas', 'Alle ausstehenden Löhne ausgezahlt'));
+                showToast(
+                  tr(
+                    'Payroll marked Paid locally (use Sync to send to server).',
+                    'Paie marquée « Payée » localement (en attente de synchronisation serveur).',
+                    'Nómina marcada como pagada localmente.',
+                    'Lohnabrechnung lokal als bezahlt markiert.'
+                  ),
+                  'warning'
+                );
               }}
               className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
             >
@@ -247,7 +263,15 @@ export function InvoiceApp({ subRoute }: { subRoute: string }) {
                 taxRate,
                 discount,
               });
-              showToast(tr('Invoice created', 'Facture créée', 'Factura creada', 'Rechnung erstellt'));
+              showToast(
+                tr(
+                  'Invoice added locally (pending server sync).',
+                  'Facture ajoutée localement (en attente de synchronisation serveur).',
+                  'Factura añadida localmente.',
+                  'Rechnung lokal hinzugefügt.'
+                ),
+                'warning'
+              );
               navigate('/apps/invoice/list');
             }}
             className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-5"
@@ -504,7 +528,15 @@ export function HiringApp({ subRoute }: { subRoute: string }) {
               if (!newRole.trim()) return;
               setJobs((prev) => [{ id: `JOB-${Date.now()}`, title: newRole.trim(), dept: 'Engineering', location: 'Remote', applicants: 0, status: 'Active' }, ...prev]);
               setNewRole('');
-              showToast(tr('Job opening published', 'Offre d’emploi publiée', 'Oferta publicada', 'Stelle veröffentlicht'));
+              showToast(
+                tr(
+                  'Simulation only: job opening is local only (not saved to the server).',
+                  'Action simulée : offre d’emploi locale uniquement (non enregistrée sur le serveur).',
+                  'Simulación: oferta no guardada en el servidor.',
+                  'Simulation: Stelle nicht auf dem Server gespeichert.'
+                ),
+                'warning'
+              );
               navigate('/apps/hiring/admin/openings');
             }}
             className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4"
@@ -526,7 +558,15 @@ export function HiringApp({ subRoute }: { subRoute: string }) {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              showToast(tr('Application submitted successfully', 'Candidature envoyée avec succès', 'Solicitud enviada con éxito', 'Bewerbung erfolgreich gesendet'));
+              showToast(
+                tr(
+                  'Simulation only: application was not sent to the server.',
+                  'Action simulée : candidature non envoyée au serveur.',
+                  'Simulación: solicitud no enviada al servidor.',
+                  'Simulation: Bewerbung nicht gesendet.'
+                ),
+                'warning'
+              );
               navigate('/apps/hiring/candidate/jobs');
             }}
             className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4"

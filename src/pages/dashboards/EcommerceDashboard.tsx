@@ -400,7 +400,17 @@ export function EcommerceDashboard() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => showToast(tr('Exported Monthly Earnings summary', 'Résumé des revenus mensuels exporté', 'Resumen de ingresos mensuales exportado', 'Monatliche Einnahmen exportiert'))}
+                  onClick={() =>
+                    showToast(
+                      tr(
+                        'Simulation only: no report file was generated.',
+                        'Action simulée : aucun fichier d’export n’a été généré sur cette vue.',
+                        'Simulación: no se generó ningún archivo de exportación.',
+                        'Simulation: Es wurde keine Exportdatei erstellt.'
+                      ),
+                      'warning'
+                    )
+                  }
                   aria-label="Monthly earnings options"
                   className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                 >
@@ -431,7 +441,17 @@ export function EcommerceDashboard() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => showToast(tr('Refreshed Visitor Value telemetry', 'Télémétrie valeur par visiteur actualisée', 'Telemetría de valor por visitante actualizada', 'Besucherwert-Telemetrie aktualisiert'))}
+                  onClick={() =>
+                    showToast(
+                      tr(
+                        'Simulation only: visitor metrics are static demo data.',
+                        'Action simulée : ces indicateurs visiteurs ne sont pas connectés au serveur.',
+                        'Simulación: estas métricas no están conectadas al servidor.',
+                        'Simulation: Besuchermetriken sind nicht mit dem Server verbunden.'
+                      ),
+                      'warning'
+                    )
+                  }
                   aria-label="Visitor value options"
                   className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                 >
@@ -755,7 +775,17 @@ export function EcommerceDashboard() {
           </div>
           <button
             type="button"
-            onClick={() => showToast(tr('Warehouse allocation synchronized', 'Répartition des entrepôts synchronisée', 'Asignación de almacén sincronizada', 'Lagerzuweisung synchronisiert'))}
+            onClick={() =>
+              showToast(
+                tr(
+                  'Simulation only: warehouse allocation is not synchronized with the server.',
+                  'Action simulée : la répartition des entrepôts n’est pas synchronisée avec le serveur.',
+                  'Simulación: la asignación de almacén no se sincroniza con el servidor.',
+                  'Simulation: Lagerzuweisung wird nicht mit dem Server synchronisiert.'
+                ),
+                'warning'
+              )
+            }
             aria-label="Storage usage options"
             className="text-slate-400 hover:text-slate-700"
           >

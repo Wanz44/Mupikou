@@ -32,7 +32,15 @@ export function CrmApp({ subRoute }: { subRoute: string }) {
     setTitle('');
     setCompany('');
     setContact('');
-    showToast(tr('New CRM deal & contact created', 'Nouvelle opportunité & contact CRM créés', 'Nuevo contacto y oferta CRM creados', 'Neuer CRM-Deal & Kontakt erstellt'));
+    showToast(
+      tr(
+        'CRM deal saved locally (pending server sync).',
+        'Opportunité CRM ajoutée localement (en attente de synchronisation serveur).',
+        'Oferta CRM guardada localmente.',
+        'CRM-Deal lokal gespeichert.'
+      ),
+      'warning'
+    );
     navigate('/apps/crm/deals');
   };
 
@@ -181,7 +189,10 @@ export function CrmApp({ subRoute }: { subRoute: string }) {
                                 type="button"
                                 onClick={() => {
                                   moveDealStage(d.id, stages[nextIdx]);
-                                  showToast(`${d.title} → ${translateToken(stages[nextIdx], lang)}`);
+                                  showToast(
+                                    `${d.title} → ${translateToken(stages[nextIdx], lang)} (${tr('pending sync', 'sync en attente', 'sinc. pendiente', 'Sync offen')})`,
+                                    'warning'
+                                  );
                                 }}
                                 aria-label={`${tr('Advance', 'Avancer', 'Avanzar', 'Vorwärts')} ${d.title}`}
                                 className="p-1 rounded bg-slate-100 dark:bg-slate-800 hover:text-[var(--aurora-primary)]"
@@ -264,7 +275,15 @@ export function ProjectApp({ subRoute }: { subRoute: string }) {
                 tasksDone: 0,
               });
               setName('');
-              showToast(tr('Project launched', 'Projet lancé', 'Proyecto iniciado', 'Projekt gestartet'));
+              showToast(
+                tr(
+                  'Project added locally (pending server sync).',
+                  'Projet ajouté localement (en attente de synchronisation serveur).',
+                  'Proyecto añadido localmente.',
+                  'Projekt lokal hinzugefügt.'
+                ),
+                'warning'
+              );
               navigate('/apps/project/list');
             }}
             className="p-6 rounded-xl border border-[var(--aurora-border)] space-y-4"
@@ -306,7 +325,12 @@ export function ProjectApp({ subRoute }: { subRoute: string }) {
                   type="button"
                   onClick={() => {
                     setAutomations((prev) => prev.map((x) => (x.id === a.id ? { ...x, enabled: !x.enabled } : x)));
-                    showToast(a.enabled ? tr('Automation paused', 'Automatisation mise en pause', 'Automatización pausada', 'Automatisierung pausiert') : tr('Automation activated', 'Automatisation activée', 'Automatización activada', 'Automatisierung aktiviert'));
+                    showToast(
+                      a.enabled
+                        ? tr('Simulation only: automation paused locally.', 'Action simulée : automatisation mise en pause localement uniquement.', 'Simulación: automatización pausada solo localmente.', 'Simulation: Automatisierung nur lokal pausiert.')
+                        : tr('Simulation only: automation activated locally.', 'Action simulée : automatisation activée localement uniquement.', 'Simulación: automatización activada solo localmente.', 'Simulation: Automatisierung nur lokal aktiviert.'),
+                      'warning'
+                    );
                   }}
                   className={`px-3 py-1 rounded-full text-xs font-semibold ${
                     a.enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'
@@ -407,7 +431,15 @@ export function KanbanApp({ subRoute }: { subRoute: string }) {
       comments: 0,
     });
     setNewTitle('');
-    showToast(tr('Task added to Kanban board', 'Tâche ajoutée au tableau Kanban', 'Tarea añadida al tablero', 'Aufgabe zum Kanban-Board hinzugefügt'));
+    showToast(
+      tr(
+        'Task added locally (pending server sync).',
+        'Tâche ajoutée localement (en attente de synchronisation serveur).',
+        'Tarea añadida localmente.',
+        'Aufgabe lokal hinzugefügt.'
+      ),
+      'warning'
+    );
   };
 
   return (
@@ -509,7 +541,10 @@ export function KanbanApp({ subRoute }: { subRoute: string }) {
                             type="button"
                             onClick={() => {
                               moveKanbanTask(task.id, columns[nextColIdx].id);
-                              showToast(`${tr('Moved to', 'Déplacée vers', 'Movido a', 'Verschoben nach')} ${columns[nextColIdx].label}`);
+                              showToast(
+                                `${tr('Moved locally to', 'Déplacée localement vers', 'Movido localmente a', 'Lokal verschoben nach')} ${columns[nextColIdx].label}`,
+                                'warning'
+                              );
                             }}
                             aria-label={`${tr('Move forward', 'Avancer', 'Mover', 'Verschieben')} ${task.title}`}
                             className="inline-flex items-center gap-1 text-[var(--aurora-primary)] font-semibold hover:underline"
