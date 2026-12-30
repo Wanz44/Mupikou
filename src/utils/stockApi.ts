@@ -20,13 +20,29 @@ export interface StockInventoryItem extends StockArticle {
   statut: string;
 }
 
+export interface StockUnitSummary {
+  unite: string;
+  articlesCount: number;
+  entrees: number;
+  sorties: number;
+  stockFinal: number;
+}
+
+export interface StockMovementDailyPoint {
+  date: string;
+  entreesCount: number;
+  sortiesCount: number;
+}
+
 export interface StockInventorySummary {
   totalArticles: number;
-  totalEntrees: number;
-  totalSorties: number;
-  totalStockFinal: number;
   alertCount: number;
   ruptureCount: number;
+  entreesCount: number;
+  sortiesCount: number;
+  totalMovementsCount: number;
+  byUnit: StockUnitSummary[];
+  dailyMovements: StockMovementDailyPoint[];
 }
 
 export interface StockMovementRecord {
@@ -48,10 +64,8 @@ export interface StockWarehouseItem {
   emplacement: string;
   departement: string;
   articles_count: number;
-  total_entrees: number;
-  total_sorties: number;
-  total_stock_final: number;
   alert_count: number;
+  by_unit: StockUnitSummary[];
 }
 
 export interface PaginatedStockResponse<T> {
@@ -188,7 +202,12 @@ export function fetchStockInventory(
   onUnauthorized?: () => void
 ) {
   const qs = buildQuery({ resource: 'inventaire', ...params });
-  return requestStockApi<PaginatedStockResponse<StockInventoryItem> & { summary: StockInventorySummary }>(
+  return requestStockApi<
+    PaginatedStockResponse<StockInventoryItem> & {
+      summary: StockInventorySummary;
+      alertItems: StockInventoryItem[];
+    }
+  >(
     `/api/stock?${qs}`,
     token,
     {},

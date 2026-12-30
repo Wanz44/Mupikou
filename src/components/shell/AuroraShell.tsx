@@ -272,7 +272,9 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
   const { isInstallable, isInstalled, isIOS, install: installPwa } = usePWAInstall();
 
   const visibleSections = useMemo(() => {
-    const sections = filterNavSectionsByPermission(AURORA_NAV_SECTIONS, canRead);
+    const sections = filterNavSectionsByPermission(AURORA_NAV_SECTIONS, canRead, {
+      isOwner: authUser?.role === 'owner',
+    });
     if (authUser?.superAdmin) {
       return [
         ...sections,
@@ -291,7 +293,7 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
       ];
     }
     return sections;
-  }, [authUser?.superAdmin, canRead]);
+  }, [authUser?.role, authUser?.superAdmin, canRead]);
   const flatPages = useMemo(() => flattenNavItems(visibleSections), [visibleSections]);
   const filteredPages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

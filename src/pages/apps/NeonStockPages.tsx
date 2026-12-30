@@ -311,7 +311,7 @@ export function NeonStockDashboardPage() {
     }
 
     const [invRes, movRes] = await Promise.all([
-      fetchStockInventory(token, { page: 1, pageSize: 8 }, logoutCompany),
+      fetchStockInventory(token, { page: 1, pageSize: 1 }, logoutCompany),
       fetchStockMovements(token, { page: 1, pageSize: 6 }, logoutCompany),
     ]);
 
@@ -321,7 +321,7 @@ export function NeonStockDashboardPage() {
       return;
     }
     setSummary(invRes.data.summary);
-    setAlerts(invRes.data.items.filter((i) => Number(i.stock_final) <= Number(i.seuil_alerte)));
+    setAlerts(Array.isArray(invRes.data.alertItems) ? invRes.data.alertItems : []);
 
     if (movRes.ok) {
       setRecentMovements(movRes.data.items);
@@ -335,15 +335,21 @@ export function NeonStockDashboardPage() {
     void load();
   }, [load]);
 
+  const dailySeries = summary?.dailyMovements ?? [];
+  const maxDailyCount = dailySeries.reduce(
+    (max, pt) => Math.max(max, pt.entreesCount, pt.sortiesCount),
+    0
+  );
+
   return (
     <div className="w-full bg-[var(--aurora-surface)]">
       <StockSubNav activePath="/dashboard/stock" />
-      <div className="p-6 space-y-6">
+      <div className="p-4 sm:p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-white">Tableau de bord Stock</h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Indicateurs temps réel issus de Neon PostgreSQL (stock.inventaire et stock.mouvements)
+              Indicateurs calculés en direct sur votre entreprise depuis Neon PostgreSQL. Quantités séparées par unité.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -391,11 +397,11 @@ export function NeonStockDashboardPage() {
           <StockLoadingState />
         ) : !summary || summary.totalArticles === 0 ? (
           <StockEmptyState
-            title="Aucun article enregistré"
-            description="La base Neon est connectée mais aucun article n’existe encore pour votre entreprise."
+            title="Aucune donnée"
+            description="Aucun article n’est encore enregistré pour votre entreprise dans Neon PostgreSQL."
             action={
               <Can I="create" a="products">
-                <div className="flex justify-center gap-2">
+                <div className="flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
                     onClick={() => navigate('/stock/articles')}
@@ -416,53 +422,165 @@ export function NeonStockDashboardPage() {
           />
         ) : (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+            {/* Pure server-side counts (never mixing different units) */}
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
               <button
                 type="button"
                 onClick={() => navigate('/stock/articles')}
                 className="text-left p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-[var(--aurora-primary)] transition-colors"
               >
-                <div className="text-xs text-slate-500">Articles</div>
-                <div className="text-2xl font-bold tabular-nums mt-1">{summary.totalArticles.toLocaleString('fr-FR')}</div>
+                <div className="text-xs text-slate-500">Articles enregistrés</div>
+                <div className="text-2xl font-bold tabular-nums mt-1">
+                  {summary.totalArticles.toLocaleString('fr-FR')}
+                </div>
               </button>
               <button
                 type="button"
                 onClick={() => navigate('/stock/entrees')}
                 className="text-left p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-emerald-500 transition-colors"
               >
-                <div className="text-xs text-slate-500">Total entrées</div>
-                <div className="text-2xl font-bold tabular-nums text-emerald-600 mt-1">
-                  +{summary.totalEntrees.toLocaleString('fr-FR')}
+                <div className="text-xs text-slate-500">Mouvements (entrées / sorties)</div>
+                <div className="text-2xl font-bold tabular-nums mt-1">
+                  <span className="text-emerald-600">{summary.entreesCount.toLocaleString('fr-FR')}</span>
+                  <span className="text-slate-400 font-normal mx-1">/</span>
+                  <span className="text-rose-600">{summary.sortiesCount.toLocaleString('fr-FR')}</span>
                 </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/stock/sorties')}
-                className="text-left p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-rose-500 transition-colors"
-              >
-                <div className="text-xs text-slate-500">Total sorties</div>
-                <div className="text-2xl font-bold tabular-nums text-rose-600 mt-1">
-                  −{summary.totalSorties.toLocaleString('fr-FR')}
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/stock/inventaire')}
-                className="text-left p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-[var(--aurora-primary)] transition-colors"
-              >
-                <div className="text-xs text-slate-500">Stock final</div>
-                <div className="text-2xl font-bold tabular-nums mt-1">{summary.totalStockFinal.toLocaleString('fr-FR')}</div>
               </button>
               <button
                 type="button"
                 onClick={() => navigate('/stock/inventaire?statut=alerte')}
                 className="text-left p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-amber-500 transition-colors"
               >
-                <div className="text-xs text-slate-500">Alertes / Ruptures</div>
+                <div className="text-xs text-slate-500">Alertes (stock faible)</div>
                 <div className="text-2xl font-bold tabular-nums text-amber-600 mt-1">
-                  {summary.alertCount} / {summary.ruptureCount}
+                  {summary.alertCount.toLocaleString('fr-FR')}
                 </div>
               </button>
+              <button
+                type="button"
+                onClick={() => navigate('/stock/inventaire?statut=rupture')}
+                className="text-left p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] hover:border-rose-500 transition-colors"
+              >
+                <div className="text-xs text-slate-500">Ruptures de stock</div>
+                <div className="text-2xl font-bold tabular-nums text-rose-600 mt-1">
+                  {summary.ruptureCount.toLocaleString('fr-FR')}
+                </div>
+              </button>
+            </div>
+
+            {/* Per-unit totals (never summed across different units) */}
+            <div className="rounded-xl border border-[var(--aurora-border)] overflow-hidden">
+              <div className="px-4 py-3 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex items-center justify-between gap-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                  Synthèse par unité
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => navigate('/stock/inventaire')}
+                  className="text-xs font-semibold text-[var(--aurora-primary)] hover:underline"
+                >
+                  Voir l’inventaire
+                </button>
+              </div>
+              {summary.byUnit.length === 0 ? (
+                <div className="p-6 text-center space-y-2">
+                  <div className="text-xs font-medium text-slate-500">Aucune donnée</div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/stock/articles')}
+                    className="px-3 py-1.5 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
+                  >
+                    Créer un article
+                  </button>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-[var(--aurora-border)] text-slate-500 font-semibold">
+                        <th className="py-2.5 px-4">Unité</th>
+                        <th className="py-2.5 px-4 text-right">Articles</th>
+                        <th className="py-2.5 px-4 text-right">Entrées</th>
+                        <th className="py-2.5 px-4 text-right">Sorties</th>
+                        <th className="py-2.5 px-4 text-right">Stock final</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--aurora-border)]">
+                      {summary.byUnit.map((row) => (
+                        <tr key={row.unite} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="py-2.5 px-4 font-semibold text-slate-900 dark:text-white">{row.unite}</td>
+                          <td className="py-2.5 px-4 text-right tabular-nums text-slate-600 dark:text-slate-300">
+                            {row.articlesCount.toLocaleString('fr-FR')}
+                          </td>
+                          <td className="py-2.5 px-4 text-right tabular-nums text-emerald-600 font-medium">
+                            +{row.entrees.toLocaleString('fr-FR')} {row.unite}
+                          </td>
+                          <td className="py-2.5 px-4 text-right tabular-nums text-rose-600 font-medium">
+                            −{row.sorties.toLocaleString('fr-FR')} {row.unite}
+                          </td>
+                          <td className="py-2.5 px-4 text-right tabular-nums font-bold text-slate-900 dark:text-white">
+                            {row.stockFinal.toLocaleString('fr-FR')} {row.unite}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* 14-day movement count activity (server-side counts only) */}
+            <div className="rounded-xl border border-[var(--aurora-border)] overflow-hidden">
+              <div className="px-4 py-3 border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex items-center justify-between gap-2">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                  Nombre de mouvements (14 derniers jours)
+                </h2>
+                <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" /> Entrées
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" /> Sorties
+                  </span>
+                </div>
+              </div>
+              {dailySeries.length === 0 || maxDailyCount === 0 ? (
+                <div className="p-6 text-center space-y-2">
+                  <div className="text-xs font-medium text-slate-500">Aucune donnée sur les 14 derniers jours</div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/stock/entrees')}
+                    className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
+                  >
+                    Enregistrer une entrée
+                  </button>
+                </div>
+              ) : (
+                <div className="p-4 flex items-end gap-2 h-44 overflow-x-auto">
+                  {dailySeries.map((pt) => {
+                    const inH = Math.max(pt.entreesCount > 0 ? 8 : 0, Math.round((pt.entreesCount / maxDailyCount) * 100));
+                    const outH = Math.max(pt.sortiesCount > 0 ? 8 : 0, Math.round((pt.sortiesCount / maxDailyCount) * 100));
+                    const dayLabel = pt.date.slice(5);
+                    return (
+                      <div key={pt.date} className="flex-1 min-w-[36px] flex flex-col items-center gap-1.5 h-full">
+                        <div className="flex-1 w-full flex items-end justify-center gap-1">
+                          <div
+                            title={`${pt.date} — ${pt.entreesCount} entrée(s)`}
+                            style={{ height: `${inH}%` }}
+                            className="w-3 rounded-t bg-emerald-500"
+                          />
+                          <div
+                            title={`${pt.date} — ${pt.sortiesCount} sortie(s)`}
+                            style={{ height: `${outH}%` }}
+                            className="w-3 rounded-t bg-rose-500"
+                          />
+                        </div>
+                        <span className="text-[10px] font-mono-num text-slate-500">{dayLabel}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -480,11 +598,20 @@ export function NeonStockDashboardPage() {
                   </button>
                 </div>
                 {alerts.length === 0 ? (
-                  <div className="p-6 text-xs text-slate-500 text-center">Aucune alerte de stock active.</div>
+                  <div className="p-6 text-center space-y-2">
+                    <div className="text-xs font-medium text-slate-500">Aucune donnée — aucune alerte de stock active.</div>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/stock/inventaire')}
+                      className="text-xs font-semibold text-[var(--aurora-primary)] hover:underline"
+                    >
+                      Consulter l’inventaire
+                    </button>
+                  </div>
                 ) : (
                   <table className="w-full text-left text-xs border-collapse">
                     <tbody className="divide-y divide-[var(--aurora-border)]">
-                      {alerts.slice(0, 6).map((item) => (
+                      {alerts.slice(0, 8).map((item) => (
                         <tr
                           key={item.reference}
                           onClick={() => navigate(buildStockHref('/stock/entrees', { ref: item.reference }))}
@@ -498,8 +625,14 @@ export function NeonStockDashboardPage() {
                             </div>
                           </td>
                           <td className="py-2.5 px-4 text-right tabular-nums">
-                            <div className="font-bold">{item.stock_final}</div>
-                            <div className="text-[11px] text-slate-500">seuil {item.seuil_alerte}</div>
+                            <div className="font-bold">
+                              {item.stock_final}
+                              {item.unite ? ` ${item.unite}` : ''}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              seuil {item.seuil_alerte}
+                              {item.unite ? ` ${item.unite}` : ''}
+                            </div>
                           </td>
                           <td className="py-2.5 px-4 text-right">
                             <span
@@ -542,7 +675,16 @@ export function NeonStockDashboardPage() {
                   </div>
                 </div>
                 {recentMovements.length === 0 ? (
-                  <div className="p-6 text-xs text-slate-500 text-center">Aucun mouvement enregistré.</div>
+                  <div className="p-6 text-center space-y-2">
+                    <div className="text-xs font-medium text-slate-500">Aucune donnée — aucun mouvement enregistré.</div>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/stock/entrees')}
+                      className="px-3 py-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-900/20"
+                    >
+                      Enregistrer une entrée
+                    </button>
+                  </div>
                 ) : (
                   <table className="w-full text-left text-xs border-collapse">
                     <tbody className="divide-y divide-[var(--aurora-border)]">
@@ -562,10 +704,11 @@ export function NeonStockDashboardPage() {
                                 {formatDateDisplay(m.date_mouvement)} · {m.reference}
                               </div>
                             </td>
-                            <td className="py-2.5 px-4 text-right tabular-nums font-bold">
+                            <td className="py-2.5 px-4 text-right tabular-nums font-bold whitespace-nowrap">
                               <span className={m.type === 'entree' ? 'text-emerald-600' : 'text-rose-600'}>
                                 {m.type === 'entree' ? '+' : '−'}
                                 {m.quantite}
+                                {m.unite ? ` ${m.unite}` : ''}
                               </span>
                             </td>
                           </tr>
@@ -738,7 +881,7 @@ export function NeonStockArticlesPage() {
           <StockLoadingState />
         ) : !error && items.length === 0 ? (
           <StockEmptyState
-            title="Aucun article trouvé"
+            title="Aucune donnée"
             description={
               query
                 ? `Aucun article ne correspond à la recherche « ${query} ».`
@@ -1287,8 +1430,17 @@ export function NeonStockMovementsPage({ mode }: { mode: 'entree' | 'sortie' }) 
           <StockLoadingState />
         ) : !error && movements.length === 0 ? (
           <StockEmptyState
-            title={isEntry ? 'Aucune entrée enregistrée' : 'Aucune sortie enregistrée'}
+            title={isEntry ? 'Aucune donnée — aucune entrée enregistrée' : 'Aucune donnée — aucune sortie enregistrée'}
             description="Utilisez le formulaire ci-dessus pour enregistrer un nouveau mouvement dans Neon PostgreSQL."
+            action={
+              <button
+                type="button"
+                onClick={() => navigate('/stock/articles')}
+                className="px-4 py-2 rounded-lg border border-[var(--aurora-border)] text-xs font-semibold"
+              >
+                Voir les articles
+              </button>
+            }
           />
         ) : movements.length > 0 ? (
           <div className="border border-[var(--aurora-border)] rounded-xl overflow-hidden">
@@ -1518,29 +1670,46 @@ export function NeonStockInventoryPage() {
         )}
 
         {summary && (
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-            <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
-              <div className="text-[11px] text-slate-500">Articles</div>
-              <div className="text-xl font-bold tabular-nums mt-0.5">{summary.totalArticles}</div>
-            </div>
-            <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
-              <div className="text-[11px] text-slate-500">Entrées</div>
-              <div className="text-xl font-bold tabular-nums text-emerald-600 mt-0.5">+{summary.totalEntrees}</div>
-            </div>
-            <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
-              <div className="text-[11px] text-slate-500">Sorties</div>
-              <div className="text-xl font-bold tabular-nums text-rose-600 mt-0.5">−{summary.totalSorties}</div>
-            </div>
-            <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
-              <div className="text-[11px] text-slate-500">Stock final</div>
-              <div className="text-xl font-bold tabular-nums mt-0.5">{summary.totalStockFinal}</div>
-            </div>
-            <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
-              <div className="text-[11px] text-slate-500">Alertes / Ruptures</div>
-              <div className="text-xl font-bold tabular-nums text-amber-600 mt-0.5">
-                {summary.alertCount} / {summary.ruptureCount}
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
+                <div className="text-[11px] text-slate-500">Articles</div>
+                <div className="text-xl font-bold tabular-nums mt-0.5">{summary.totalArticles.toLocaleString('fr-FR')}</div>
+              </div>
+              <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
+                <div className="text-[11px] text-slate-500">Mouvements (E / S)</div>
+                <div className="text-xl font-bold tabular-nums mt-0.5">
+                  <span className="text-emerald-600">{summary.entreesCount}</span>
+                  <span className="text-slate-400 font-normal mx-1">/</span>
+                  <span className="text-rose-600">{summary.sortiesCount}</span>
+                </div>
+              </div>
+              <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
+                <div className="text-[11px] text-slate-500">Alertes</div>
+                <div className="text-xl font-bold tabular-nums text-amber-600 mt-0.5">{summary.alertCount}</div>
+              </div>
+              <div className="p-3.5 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)]">
+                <div className="text-[11px] text-slate-500">Ruptures</div>
+                <div className="text-xl font-bold tabular-nums text-rose-600 mt-0.5">{summary.ruptureCount}</div>
               </div>
             </div>
+            {summary.byUnit.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {summary.byUnit.map((u) => (
+                  <div
+                    key={u.unite}
+                    className="px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs flex items-center gap-2"
+                  >
+                    <span className="font-bold text-slate-800 dark:text-slate-100">{u.unite} :</span>
+                    <span className="tabular-nums font-semibold">{u.stockFinal.toLocaleString('fr-FR')}</span>
+                    <span className="text-[11px] text-slate-500 tabular-nums">
+                      (<span className="text-emerald-600">+{u.entrees}</span> /{' '}
+                      <span className="text-rose-600">−{u.sorties}</span>)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -1550,8 +1719,17 @@ export function NeonStockInventoryPage() {
           <StockLoadingState />
         ) : !error && items.length === 0 ? (
           <StockEmptyState
-            title="Aucune ligne d'inventaire"
+            title="Aucune donnée"
             description="Aucun article ne correspond aux critères sélectionnés dans stock.inventaire."
+            action={
+              <button
+                type="button"
+                onClick={() => navigate('/stock/articles')}
+                className="px-4 py-2 rounded-lg bg-[var(--aurora-primary)] text-white text-xs font-semibold"
+              >
+                Créer un article
+              </button>
+            }
           />
         ) : items.length > 0 ? (
           <div className="border border-[var(--aurora-border)] rounded-xl overflow-hidden">
@@ -1606,11 +1784,26 @@ export function NeonStockInventoryPage() {
                           '—'
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right tabular-nums">{item.stock_initial}</td>
-                      <td className="py-3 px-4 text-right tabular-nums text-emerald-600">+{item.entrees}</td>
-                      <td className="py-3 px-4 text-right tabular-nums text-rose-600">−{item.sorties}</td>
-                      <td className="py-3 px-4 text-right tabular-nums font-bold">{item.stock_final}</td>
-                      <td className="py-3 px-4 text-right tabular-nums text-slate-500">{item.seuil_alerte}</td>
+                      <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">
+                        {item.stock_initial}
+                        {item.unite ? <span className="text-[11px] text-slate-400"> {item.unite}</span> : null}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-emerald-600 whitespace-nowrap">
+                        +{item.entrees}
+                        {item.unite ? <span className="text-[11px] opacity-75"> {item.unite}</span> : null}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-rose-600 whitespace-nowrap">
+                        −{item.sorties}
+                        {item.unite ? <span className="text-[11px] opacity-75"> {item.unite}</span> : null}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums font-bold whitespace-nowrap">
+                        {item.stock_final}
+                        {item.unite ? <span className="text-[11px] font-medium text-slate-500"> {item.unite}</span> : null}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-slate-500 whitespace-nowrap">
+                        {item.seuil_alerte}
+                        {item.unite ? <span className="text-[11px] text-slate-400"> {item.unite}</span> : null}
+                      </td>
                       <td className="py-3 px-4 text-right">
                         <span
                           className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${statutBadgeClass(
@@ -1708,7 +1901,7 @@ export function NeonStockWarehousesPage() {
           <StockLoadingState />
         ) : !error && items.length === 0 ? (
           <StockEmptyState
-            title="Aucun emplacement enregistré"
+            title="Aucune donnée"
             description="Renseignez le champ emplacement sur vos articles pour visualiser la répartition par entrepôt."
             action={
               <button
@@ -1742,23 +1935,28 @@ export function NeonStockWarehousesPage() {
                     <div className="font-bold tabular-nums text-base">{w.articles_count}</div>
                   </div>
                   <div>
-                    <div className="text-slate-500">Stock final</div>
-                    <div className="font-bold tabular-nums text-base">{w.total_stock_final}</div>
-                  </div>
-                  <div>
-                    <div className="text-slate-500">Entrées / Sorties</div>
-                    <div className="font-semibold tabular-nums">
-                      <span className="text-emerald-600">+{w.total_entrees}</span> /{' '}
-                      <span className="text-rose-600">−{w.total_sorties}</span>
-                    </div>
-                  </div>
-                  <div>
                     <div className="text-slate-500">Alertes</div>
-                    <div className={`font-bold tabular-nums ${w.alert_count > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                    <div className={`font-bold tabular-nums text-base ${w.alert_count > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
                       {w.alert_count}
                     </div>
                   </div>
                 </div>
+                {w.by_unit.length > 0 && (
+                  <div className="pt-2 border-t border-[var(--aurora-border)] space-y-1.5 text-xs">
+                    {w.by_unit.map((u) => (
+                      <div key={u.unite} className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-slate-600 dark:text-slate-300">{u.unite}</span>
+                        <span className="tabular-nums font-semibold">
+                          {u.stockFinal.toLocaleString('fr-FR')}
+                          <span className="text-[11px] font-normal text-slate-500 ml-1.5">
+                            (<span className="text-emerald-600">+{u.entrees}</span> /{' '}
+                            <span className="text-rose-600">−{u.sorties}</span>)
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="pt-1 text-[11px] font-semibold text-[var(--aurora-primary)] flex items-center gap-1">
                   Voir l’inventaire <ChevronRight className="w-3.5 h-3.5" />
                 </div>

@@ -5,16 +5,7 @@ import { ToastViewport } from './components/shell/ToastViewport';
 import { PwaStatusBanner } from './components/shell/PwaUpdateBanner';
 import { RouteGuard } from './components/auth/Can';
 import { getFirstAuthorizedPath, getRequiredModuleForPath } from './utils/rbac';
-import { EcommerceDashboard } from './pages/dashboards/EcommerceDashboard';
-import { ProjectDashboard } from './pages/dashboards/ProjectDashboard';
-import { CrmDashboard } from './pages/dashboards/CrmDashboard';
-import { AnalyticsDashboard } from './pages/dashboards/AnalyticsDashboard';
-import {
-  HrmDashboard,
-  TimeTrackerDashboard,
-  HiringDashboard,
-  EmployeeDashboard,
-} from './pages/dashboards/WorkforceDashboards';
+import { ComingSoonView } from './components/shell/ComingSoonView';
 import { EcommerceAdminApp } from './pages/apps/EcommerceAdminApp';
 import { EcommerceStoreApp } from './pages/apps/EcommerceStoreApp';
 import { CrmApp, ProjectApp, KanbanApp } from './pages/apps/CrmAndProjectApps';
@@ -102,9 +93,9 @@ function AuroraRouteSwitch() {
     return <AuthPage mode="404" />;
   }
 
-  let content: React.ReactNode = <EcommerceDashboard />;
+  let content: React.ReactNode = <NeonStockDashboardPage />;
 
-  if (path === '/dashboard/ecommerce') content = <EcommerceDashboard />;
+  if (path === '/dashboard/ecommerce') content = <NeonStockDashboardPage />;
   else if (path === '/dashboard/stock') content = <NeonStockDashboardPage />;
   else if (path === '/stock/articles') content = <NeonStockArticlesPage />;
   else if (path === '/stock/entrees') content = <NeonStockMovementsPage key="entree" mode="entree" />;
@@ -117,13 +108,13 @@ function AuroraRouteSwitch() {
   } else if (path === '/ventes/commandes') content = <EcommerceAdminApp subRoute="order-list" />;
   else if (path === '/ventes/factures') content = <InvoiceApp subRoute="list" />;
   else if (path === '/ventes/clients') content = <CrmApp subRoute="deals" />;
-  else if (path === '/dashboard/project') content = <ProjectDashboard />;
-  else if (path === '/dashboard/crm') content = <CrmDashboard />;
-  else if (path === '/dashboard/analytics') content = <AnalyticsDashboard />;
-  else if (path === '/dashboard/hrm') content = <HrmDashboard />;
-  else if (path === '/dashboard/time-tracker') content = <TimeTrackerDashboard />;
-  else if (path === '/dashboard/hiring') content = <HiringDashboard />;
-  else if (path === '/dashboard/employee') content = <EmployeeDashboard />;
+  else if (path === '/dashboard/project') content = <ComingSoonView title="Tableau de bord Projets" />;
+  else if (path === '/dashboard/crm') content = <ComingSoonView title="Tableau de bord CRM" />;
+  else if (path === '/dashboard/analytics') content = <ComingSoonView title="Tableau de bord Analytics" />;
+  else if (path === '/dashboard/hrm') content = <ComingSoonView title="Tableau de bord RH" />;
+  else if (path === '/dashboard/time-tracker') content = <ComingSoonView title="Suivi du temps" />;
+  else if (path === '/dashboard/hiring') content = <ComingSoonView title="Tableau de bord Recrutement" />;
+  else if (path === '/dashboard/employee') content = <ComingSoonView title="Espace Employé" />;
   else if (path === '/apps/production' || path.startsWith('/apps/production/')) {
     content = (
       <ManufacturingApp
@@ -143,7 +134,27 @@ function AuroraRouteSwitch() {
       />
     );
   } else if (path.startsWith('/apps/ecommerce/admin/')) {
-    content = <EcommerceAdminApp subRoute={path.replace('/apps/ecommerce/admin/', '')} />;
+    const adminSub = path.replace('/apps/ecommerce/admin/', '');
+    if (
+      adminSub === 'product-list' ||
+      adminSub === 'product-listing' ||
+      adminSub === 'add-product' ||
+      adminSub === 'edit-product'
+    ) {
+      content = <NeonStockArticlesPage />;
+    } else if (adminSub === 'stock-in') {
+      content = <NeonStockMovementsPage key="entree" mode="entree" />;
+    } else if (adminSub === 'stock-out') {
+      content = <NeonStockMovementsPage key="sortie" mode="sortie" />;
+    } else if (adminSub === 'stock-movements' || adminSub === 'stock-inventory') {
+      content = <NeonStockInventoryPage />;
+    } else if (adminSub === 'warehouses') {
+      content = <NeonStockWarehousesPage />;
+    } else if (adminSub === 'import-excel') {
+      content = <NeonStockImportPage />;
+    } else {
+      content = <EcommerceAdminApp subRoute={adminSub} />;
+    }
   } else if (path.startsWith('/apps/ecommerce/customer/')) {
     const rest = path.replace('/apps/ecommerce/customer/', '');
     const parts = rest.split('/');

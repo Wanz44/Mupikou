@@ -51,14 +51,90 @@ export interface StockMovementRow {
   emplacement?: string | null;
 }
 
+export interface StockUnitSummaryRow {
+  unite: string;
+  articlesCount: number;
+  entrees: number;
+  sorties: number;
+  stockFinal: number;
+}
+
+export interface StockMovementDailyPoint {
+  date: string;
+  entreesCount: number;
+  sortiesCount: number;
+}
+
+export interface StockInventorySummary {
+  totalArticles: number;
+  alertCount: number;
+  ruptureCount: number;
+  entreesCount: number;
+  sortiesCount: number;
+  totalMovementsCount: number;
+  byUnit: StockUnitSummaryRow[];
+  dailyMovements: StockMovementDailyPoint[];
+}
+
+export interface StockWarehouseUnitRow {
+  emplacement: string;
+  departement: string;
+  unite: string;
+  articles_count: number;
+  entrees: number;
+  sorties: number;
+  stock_final: number;
+  alert_count: number;
+}
+
 export interface StockWarehouseRow {
   emplacement: string;
   departement: string;
   articles_count: number;
-  total_entrees: number;
-  total_sorties: number;
-  total_stock_final: number;
   alert_count: number;
+  by_unit: StockUnitSummaryRow[];
+}
+
+export function groupWarehouseRowsByUnit(rows: StockWarehouseUnitRow[]): StockWarehouseRow[] {
+  const map = new Map<string, StockWarehouseRow>();
+  for (const r of rows) {
+    const emplacement = r.emplacement || 'Non assigné';
+    const departement = r.departement || 'Général';
+    const unite = (r.unite || '').trim() || 'Sans unité';
+    const key = `${emplacement}\u0000${departement}`;
+    let entry = map.get(key);
+    if (!entry) {
+      entry = {
+        emplacement,
+        departement,
+        articles_count: 0,
+        alert_count: 0,
+        by_unit: [],
+      };
+      map.set(key, entry);
+    }
+    const articlesCount = Number(r.articles_count || 0);
+    const alertCount = Number(r.alert_count || 0);
+    entry.articles_count += articlesCount;
+    entry.alert_count += alertCount;
+    entry.by_unit.push({
+      unite,
+      articlesCount,
+      entrees: Number(r.entrees || 0),
+      sorties: Number(r.sorties || 0),
+      stockFinal: Number(r.stock_final || 0),
+    });
+  }
+  const result = Array.from(map.values());
+  for (const w of result) {
+    w.by_unit.sort((a, b) => a.unite.localeCompare(b.unite, 'fr'));
+  }
+  result.sort(
+    (a, b) =>
+      a.emplacement.localeCompare(b.emplacement, 'fr') ||
+      a.departement.localeCompare(b.departement, 'fr')
+  );
+  return result;
 }
 
 export interface StockQueryResult<T> {
@@ -437,14 +513,8 @@ export async function listStockInventory(
       page: number;
       pageSize: number;
       totalPages: number;
-      summary: {
-        totalArticles: number;
-        totalEntrees: number;
-        totalSorties: number;
-        totalStockFinal: number;
-        alertCount: number;
-        ruptureCount: number;
-      };
+      summary: StockInventorySummary;
+      alertItems: StockInventoryRow[];
     }>
   | StockErrorResult
 > {
@@ -468,21 +538,72 @@ export async function listStockInventory(
     const summaryRows = (await sql`
       SELECT
         COUNT(*)::int AS total_articles,
-        COALESCE(SUM(entrees), 0)::float8 AS total_entrees,
-        COALESCE(SUM(sorties), 0)::float8 AS total_sorties,
-        COALESCE(SUM(stock_final), 0)::float8 AS total_stock_final,
         COUNT(*) FILTER (WHERE COALESCE(stock_final, 0) <= COALESCE(seuil_alerte, 0) AND COALESCE(stock_final, 0) > 0)::int AS alert_count,
         COUNT(*) FILTER (WHERE COALESCE(stock_final, 0) <= 0)::int AS rupture_count
       FROM stock.inventaire
       WHERE company_id = ${companyId}
     `) as Array<{
       total_articles: number;
-      total_entrees: number;
-      total_sorties: number;
-      total_stock_final: number;
       alert_count: number;
       rupture_count: number;
     }>;
+
+    const byUnitRows = (await sql`
+      SELECT
+        COALESCE(NULLIF(TRIM(unite::text), ''), 'Sans unité') AS unite,
+        COUNT(*)::int AS articles_count,
+        COALESCE(SUM(entrees), 0)::float8 AS entrees,
+        COALESCE(SUM(sorties), 0)::float8 AS sorties,
+        COALESCE(SUM(stock_final), 0)::float8 AS stock_final
+      FROM stock.inventaire
+      WHERE company_id = ${companyId}
+      GROUP BY COALESCE(NULLIF(TRIM(unite::text), ''), 'Sans unité')
+      ORDER BY unite ASC
+    `) as Array<{
+      unite: string;
+      articles_count: number;
+      entrees: number;
+      sorties: number;
+      stock_final: number;
+    }>;
+
+    const movCountRows = (await sql`
+      SELECT
+        COUNT(*)::int AS total_count,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(type::text, '')) = 'entree')::int AS entrees_count,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(type::text, '')) = 'sortie')::int AS sorties_count
+      FROM stock.mouvements
+      WHERE company_id = ${companyId}
+    `) as Array<{
+      total_count: number;
+      entrees_count: number;
+      sorties_count: number;
+    }>;
+
+    const dailyRows = (await sql`
+      SELECT
+        TO_CHAR(date_mouvement::date, 'YYYY-MM-DD') AS date,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(type::text, '')) = 'entree')::int AS entrees_count,
+        COUNT(*) FILTER (WHERE LOWER(COALESCE(type::text, '')) = 'sortie')::int AS sorties_count
+      FROM stock.mouvements
+      WHERE company_id = ${companyId}
+        AND date_mouvement >= (CURRENT_DATE - INTERVAL '13 days')
+      GROUP BY date_mouvement::date
+      ORDER BY date_mouvement::date ASC
+    `) as Array<{
+      date: string;
+      entrees_count: number;
+      sorties_count: number;
+    }>;
+
+    const alertItems = (await sql`
+      SELECT *
+      FROM stock.inventaire
+      WHERE company_id = ${companyId}
+        AND COALESCE(stock_final, 0) <= COALESCE(seuil_alerte, 0)
+      ORDER BY stock_final ASC, reference ASC
+      LIMIT 10
+    `) as StockInventoryRow[];
 
     const countRows = (await sql`
       SELECT COUNT(*)::int AS total
@@ -524,6 +645,7 @@ export async function listStockInventory(
     `) as StockInventoryRow[];
 
     const s = summaryRows[0];
+    const mc = movCountRows[0];
     const total = Number(countRows[0]?.total || 0);
     return {
       ok: true,
@@ -536,12 +658,25 @@ export async function listStockInventory(
         totalPages: Math.max(1, Math.ceil(total / pageSize)),
         summary: {
           totalArticles: Number(s?.total_articles || 0),
-          totalEntrees: Number(s?.total_entrees || 0),
-          totalSorties: Number(s?.total_sorties || 0),
-          totalStockFinal: Number(s?.total_stock_final || 0),
           alertCount: Number(s?.alert_count || 0),
           ruptureCount: Number(s?.rupture_count || 0),
+          entreesCount: Number(mc?.entrees_count || 0),
+          sortiesCount: Number(mc?.sorties_count || 0),
+          totalMovementsCount: Number(mc?.total_count || 0),
+          byUnit: byUnitRows.map((row) => ({
+            unite: row.unite || 'Sans unité',
+            articlesCount: Number(row.articles_count || 0),
+            entrees: Number(row.entrees || 0),
+            sorties: Number(row.sorties || 0),
+            stockFinal: Number(row.stock_final || 0),
+          })),
+          dailyMovements: dailyRows.map((row) => ({
+            date: String(row.date || ''),
+            entreesCount: Number(row.entrees_count || 0),
+            sortiesCount: Number(row.sorties_count || 0),
+          })),
         },
+        alertItems,
       },
     };
   } catch (err) {
@@ -656,24 +791,26 @@ export async function listStockWarehouses(
   if (!(await checkStockPermission(sql, claims, 'read'))) return getForbiddenError('read');
 
   try {
-    const items = (await sql`
+    const unitRows = (await sql`
       SELECT
         COALESCE(NULLIF(TRIM(emplacement::text), ''), 'Non assigné') AS emplacement,
         COALESCE(NULLIF(TRIM(departement::text), ''), 'Général') AS departement,
+        COALESCE(NULLIF(TRIM(unite::text), ''), 'Sans unité') AS unite,
         COUNT(*)::int AS articles_count,
-        COALESCE(SUM(entrees), 0)::float8 AS total_entrees,
-        COALESCE(SUM(sorties), 0)::float8 AS total_sorties,
-        COALESCE(SUM(stock_final), 0)::float8 AS total_stock_final,
+        COALESCE(SUM(entrees), 0)::float8 AS entrees,
+        COALESCE(SUM(sorties), 0)::float8 AS sorties,
+        COALESCE(SUM(stock_final), 0)::float8 AS stock_final,
         COUNT(*) FILTER (WHERE COALESCE(stock_final, 0) <= COALESCE(seuil_alerte, 0))::int AS alert_count
       FROM stock.inventaire
       WHERE company_id = ${claims.companyId}
       GROUP BY
         COALESCE(NULLIF(TRIM(emplacement::text), ''), 'Non assigné'),
-        COALESCE(NULLIF(TRIM(departement::text), ''), 'Général')
-      ORDER BY emplacement ASC, departement ASC
-    `) as StockWarehouseRow[];
+        COALESCE(NULLIF(TRIM(departement::text), ''), 'Général'),
+        COALESCE(NULLIF(TRIM(unite::text), ''), 'Sans unité')
+      ORDER BY emplacement ASC, departement ASC, unite ASC
+    `) as StockWarehouseUnitRow[];
 
-    return { ok: true, status: 200, data: { items } };
+    return { ok: true, status: 200, data: { items: groupWarehouseRowsByUnit(unitRows) } };
   } catch (err) {
     return mapStockDatabaseError(err);
   }
