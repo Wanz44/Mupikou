@@ -665,42 +665,26 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     (): WorkspaceSnapshot => ({
       products,
       stockMovements,
-      purchaseOrders,
-      orders,
-      deals,
       kanbanTasks,
       cart,
       wishlist,
-      invoices,
       calendarEvents,
       projects,
-      payroll,
       notifications,
       emails,
       employees,
-      auditLogs,
-      manufacturingOrders,
-      accountingEntries,
     }),
     [
       products,
       stockMovements,
-      purchaseOrders,
-      orders,
-      deals,
       kanbanTasks,
       cart,
       wishlist,
-      invoices,
       calendarEvents,
       projects,
-      payroll,
       notifications,
       emails,
       employees,
-      auditLogs,
-      manufacturingOrders,
-      accountingEntries,
     ]
   );
 
@@ -710,27 +694,17 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const applyRemoteSnapshot = useCallback((remote: WorkspaceSnapshot) => {
     if (Array.isArray(remote.products)) setProducts(remote.products as ProductItem[]);
     if (Array.isArray(remote.stockMovements)) setStockMovements(remote.stockMovements as StockMovement[]);
-    if (Array.isArray(remote.purchaseOrders)) setPurchaseOrders(remote.purchaseOrders as PurchaseOrder[]);
-    if (Array.isArray(remote.orders)) setOrders(remote.orders as OrderRecord[]);
-    if (Array.isArray(remote.deals)) setDeals(remote.deals as DealItem[]);
     if (Array.isArray(remote.kanbanTasks)) setKanbanTasks(remote.kanbanTasks as KanbanTask[]);
     if (Array.isArray(remote.cart)) setCart(remote.cart as CartItem[]);
     if (Array.isArray(remote.wishlist)) setWishlist(remote.wishlist as string[]);
-    if (Array.isArray(remote.invoices)) setInvoices(remote.invoices as InvoiceRecord[]);
     if (Array.isArray(remote.calendarEvents)) setCalendarEvents(remote.calendarEvents as CalendarEventItem[]);
     if (Array.isArray(remote.projects)) setProjects(remote.projects as ProjectRecord[]);
-    if (Array.isArray(remote.payroll)) setPayroll(remote.payroll as PayrollRecord[]);
     if (Array.isArray(remote.notifications)) setNotifications(remote.notifications as NotificationItem[]);
     if (Array.isArray(remote.emails)) setEmails(remote.emails as EmailItem[]);
     // Roles are managed exclusively by /api/roles (Neon single source of truth)
+    // ERP modules (purchaseOrders, orders, deals, invoices, payroll, auditLogs,
+    // manufacturingOrders, accountingEntries) are managed exclusively by /api/erp.
     if (Array.isArray(remote.employees)) setEmployees(remote.employees as ErpEmployee[]);
-    if (Array.isArray(remote.auditLogs)) setAuditLogs(remote.auditLogs as AuditLogEntry[]);
-    if (Array.isArray(remote.manufacturingOrders)) {
-      setManufacturingOrders(remote.manufacturingOrders as ManufacturingOrder[]);
-    }
-    if (Array.isArray(remote.accountingEntries)) {
-      setAccountingEntries(remote.accountingEntries as AccountingEntry[]);
-    }
   }, []);
 
   const syncInFlightRef = React.useRef(false);

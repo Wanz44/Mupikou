@@ -7,13 +7,19 @@ import { RouteGuard } from './components/auth/Can';
 import { getFirstAuthorizedPath, getRequiredModuleForPath } from './utils/rbac';
 import { ComingSoonView } from './components/shell/ComingSoonView';
 import { EcommerceAdminApp } from './pages/apps/EcommerceAdminApp';
-import { EcommerceStoreApp } from './pages/apps/EcommerceStoreApp';
-import { CrmApp, ProjectApp, KanbanApp } from './pages/apps/CrmAndProjectApps';
-import { HrmApp, InvoiceApp, HiringApp } from './pages/apps/HrmInvoiceHiringApps';
-import { ManufacturingApp } from './pages/apps/ManufacturingApp';
-import { AccountingApp } from './pages/apps/AccountingApp';
 import { ErpAdminRbacApp } from './pages/apps/ErpAdminRbacApp';
 import { SuperAdminCompaniesPage } from './pages/apps/SuperAdminCompaniesPage';
+import { NeonErpResourcePage } from './pages/apps/NeonErpResourcePage';
+import { NeonErpDocumentsPage } from './pages/apps/NeonErpDocumentsPage';
+import { NeonProductionPage } from './pages/apps/NeonProductionPage';
+import { NeonAccountingPage } from './pages/apps/NeonAccountingPage';
+import { NeonHrSuitePage } from './pages/apps/NeonHrSuitePage';
+import { NeonProjectsSuitePage } from './pages/apps/NeonProjectsSuitePage';
+import { NeonEventsSuitePage } from './pages/apps/NeonEventsSuitePage';
+import { NeonChatPage } from './pages/apps/NeonChatPage';
+import { NeonPublicationsPage } from './pages/apps/NeonPublicationsPage';
+import { NeonNotificationsPage } from './pages/apps/NeonNotificationsPage';
+import { NeonMembersPage } from './pages/apps/NeonMembersPage';
 import {
   NeonStockArticlesPage,
   NeonStockDashboardPage,
@@ -23,15 +29,7 @@ import {
   NeonStockWarehousesPage,
 } from './pages/apps/NeonStockPages';
 import {
-  EmailApp,
-  ChatApp,
-  CalendarAndSchedulerApp,
-  FileManagerApp,
-  SocialAndContentApps,
-} from './pages/apps/WorkspaceAndCommsApps';
-import {
   AccountSettingsPage,
-  NotificationsPage,
   PricingPage,
   FaqPage,
   AuthPage,
@@ -103,30 +101,87 @@ function AuroraRouteSwitch() {
   else if (path === '/stock/inventaire') content = <NeonStockInventoryPage />;
   else if (path === '/stock/entrepots') content = <NeonStockWarehousesPage />;
   else if (path === '/stock/import-excel') content = <NeonStockImportPage />;
-  else if (path === '/achats/fournisseurs' || path === '/achats/bons-de-commande') {
-    content = <EcommerceAdminApp subRoute="purchase-orders" />;
-  } else if (path === '/ventes/commandes') content = <EcommerceAdminApp subRoute="order-list" />;
-  else if (path === '/ventes/factures') content = <InvoiceApp subRoute="list" />;
-  else if (path === '/ventes/clients') content = <CrmApp subRoute="deals" />;
-  else if (path === '/dashboard/project') content = <ComingSoonView title="Tableau de bord Projets" />;
+  else if (path === '/achats/fournisseurs') {
+    content = (
+      <NeonErpResourcePage
+        key="fournisseurs"
+        resource="fournisseurs"
+        title="Fournisseurs"
+        subtitle="Données issues en direct de Neon (schéma erp)."
+        module="vendors"
+      />
+    );
+  } else if (path === '/achats/bons-de-commande') {
+    content = (
+      <NeonErpDocumentsPage
+        key="bons_commande"
+        resource="bons_commande"
+        title="Bons de commande"
+        subtitle="Totaux calculés côté serveur à partir des lignes (erp.lignes). Réception unique en stock."
+        module="vendors"
+      />
+    );
+  } else if (path === '/ventes/commandes') {
+    content = (
+      <NeonErpDocumentsPage
+        key="commandes"
+        resource="commandes"
+        title="Commandes"
+        subtitle="Totaux calculés côté serveur à partir des lignes (erp.lignes), regroupés par devise."
+        module="sales"
+      />
+    );
+  } else if (path === '/ventes/factures') {
+    content = (
+      <NeonErpDocumentsPage
+        key="factures"
+        resource="factures"
+        title="Factures"
+        subtitle="Totaux calculés côté serveur à partir des lignes (erp.lignes), regroupés par devise."
+        module="sales"
+      />
+    );
+  } else if (path === '/ventes/remboursements') {
+    content = (
+      <NeonErpDocumentsPage
+        key="remboursements"
+        resource="remboursements"
+        title="Remboursements"
+        subtitle="Suivi des factures et commandes remboursées (schéma erp)."
+        module="sales"
+      />
+    );
+  } else if (path === '/ventes/clients') {
+    content = (
+      <NeonErpResourcePage
+        key="clients"
+        resource="clients"
+        title="Clients"
+        subtitle="Données issues en direct de Neon (schéma erp)."
+        module="clients"
+      />
+    );
+  } else if (path === '/ventes/opportunites') {
+    content = (
+      <NeonErpResourcePage
+        key="opportunites"
+        resource="opportunites"
+        title="CRM — Opportunités"
+        subtitle="Données issues en direct de Neon (erp.opportunites)."
+        module="clients"
+      />
+    );
+  } else if (path === '/dashboard/project') content = <NeonProjectsSuitePage defaultTab="projets" />;
   else if (path === '/dashboard/crm') content = <ComingSoonView title="Tableau de bord CRM" />;
   else if (path === '/dashboard/analytics') content = <ComingSoonView title="Tableau de bord Analytics" />;
-  else if (path === '/dashboard/hrm') content = <ComingSoonView title="Tableau de bord RH" />;
-  else if (path === '/dashboard/time-tracker') content = <ComingSoonView title="Suivi du temps" />;
-  else if (path === '/dashboard/hiring') content = <ComingSoonView title="Tableau de bord Recrutement" />;
-  else if (path === '/dashboard/employee') content = <ComingSoonView title="Espace Employé" />;
+  else if (path === '/dashboard/hrm') content = <NeonHrSuitePage defaultTab="employes" />;
+  else if (path === '/dashboard/time-tracker') content = <NeonProjectsSuitePage defaultTab="temps" />;
+  else if (path === '/dashboard/hiring') content = <NeonHrSuitePage defaultTab="offres_emploi" />;
+  else if (path === '/dashboard/employee') content = <NeonHrSuitePage defaultTab="employes" />;
   else if (path === '/apps/production' || path.startsWith('/apps/production/')) {
-    content = (
-      <ManufacturingApp
-        subRoute={path === '/apps/production' ? 'orders' : path.replace('/apps/production/', '')}
-      />
-    );
+    content = <NeonProductionPage />;
   } else if (path === '/apps/accounting' || path.startsWith('/apps/accounting/')) {
-    content = (
-      <AccountingApp
-        subRoute={path === '/apps/accounting' ? 'treasury' : path.replace('/apps/accounting/', '')}
-      />
-    );
+    content = <NeonAccountingPage />;
   } else if (path === '/apps/admin' || path.startsWith('/apps/admin/')) {
     content = (
       <ErpAdminRbacApp
@@ -152,49 +207,130 @@ function AuroraRouteSwitch() {
       content = <NeonStockWarehousesPage />;
     } else if (adminSub === 'import-excel') {
       content = <NeonStockImportPage />;
+    } else if (adminSub === 'purchase-orders') {
+      content = (
+        <NeonErpDocumentsPage
+          key="bons_commande"
+          resource="bons_commande"
+          title="Bons de commande"
+          subtitle="Totaux calculés côté serveur à partir des lignes (erp.lignes). Réception unique en stock."
+          module="vendors"
+        />
+      );
+    } else if (adminSub === 'order-list' || adminSub === 'order' || adminSub === 'create-order') {
+      content = (
+        <NeonErpDocumentsPage
+          key="commandes"
+          resource="commandes"
+          title="Commandes"
+          subtitle="Totaux calculés côté serveur à partir des lignes (erp.lignes), regroupés par devise."
+          module="sales"
+        />
+      );
+    } else if (adminSub === 'invoice-list' || adminSub === 'invoice') {
+      content = (
+        <NeonErpDocumentsPage
+          key="factures"
+          resource="factures"
+          title="Factures"
+          subtitle="Totaux calculés côté serveur à partir des lignes (erp.lignes), regroupés par devise."
+          module="sales"
+        />
+      );
+    } else if (adminSub === 'refund') {
+      content = (
+        <NeonErpDocumentsPage
+          key="remboursements"
+          resource="remboursements"
+          title="Remboursements"
+          subtitle="Suivi des factures et commandes remboursées (schéma erp)."
+          module="sales"
+        />
+      );
     } else {
       content = <EcommerceAdminApp subRoute={adminSub} />;
     }
-  } else if (path.startsWith('/apps/ecommerce/customer/')) {
-    const rest = path.replace('/apps/ecommerce/customer/', '');
-    const parts = rest.split('/');
-    content = <EcommerceStoreApp subRoute={parts[0]} paramId={parts[1]} />;
+  } else if (path === '/apps/ecommerce/customer' || path.startsWith('/apps/ecommerce/customer/')) {
+    content = <ComingSoonView title="Boutique client" />;
   } else if (path.startsWith('/apps/crm/')) {
-    content = <CrmApp subRoute={path.replace('/apps/crm/', '')} />;
+    const crmSub = path.replace('/apps/crm/', '');
+    if (crmSub === 'deals' || crmSub.startsWith('deals/')) {
+      content = (
+        <NeonErpResourcePage
+          key="opportunites"
+          resource="opportunites"
+          title="CRM — Opportunités"
+          subtitle="Données issues en direct de Neon (erp.opportunites)."
+          module="clients"
+        />
+      );
+    } else {
+      content = (
+        <NeonErpResourcePage
+          key="clients"
+          resource="clients"
+          title="Clients"
+          subtitle="Données issues en direct de Neon (schéma erp)."
+          module="clients"
+        />
+      );
+    }
   } else if (path === '/apps/project' || path.startsWith('/apps/project/')) {
-    content = <ProjectApp subRoute={path === '/apps/project' ? '' : path.replace('/apps/project/', '')} />;
-  } else if (path.startsWith('/apps/hrm/')) {
-    content = <HrmApp subRoute={path.replace('/apps/hrm/', '')} />;
+    content = <NeonProjectsSuitePage defaultTab="projets" />;
+  } else if (path === '/apps/hrm' || path.startsWith('/apps/hrm/')) {
+    const hrSub = path === '/apps/hrm' ? '' : path.replace('/apps/hrm/', '');
+    content = (
+      <NeonHrSuitePage
+        defaultTab={hrSub.startsWith('employee') ? 'employes' : 'paies'}
+      />
+    );
   } else if (path.startsWith('/apps/invoice/')) {
-    content = <InvoiceApp subRoute={path.replace('/apps/invoice/', '')} />;
+    content = (
+      <NeonErpDocumentsPage
+        key="factures"
+        resource="factures"
+        title="Factures"
+        subtitle="Totaux calculés côté serveur à partir des lignes (erp.lignes), regroupés par devise."
+        module="sales"
+      />
+    );
   } else if (path === '/apps/kanban' || path.startsWith('/apps/kanban/')) {
-    content = <KanbanApp subRoute={path === '/apps/kanban' ? '' : path.replace('/apps/kanban/', '')} />;
-  } else if (path.startsWith('/apps/hiring/')) {
-    content = <HiringApp subRoute={path.replace('/apps/hiring/', '')} />;
+    content = <NeonProjectsSuitePage defaultTab="kanban" />;
+  } else if (path === '/apps/hiring' || path.startsWith('/apps/hiring/')) {
+    const hiringSub = path === '/apps/hiring' ? '' : path.replace('/apps/hiring/', '');
+    content = (
+      <NeonHrSuitePage
+        defaultTab={
+          hiringSub.startsWith('candidate') || hiringSub.startsWith('application')
+            ? 'candidatures'
+            : 'offres_emploi'
+        }
+      />
+    );
   } else if (path === '/apps/email' || path.startsWith('/apps/email/')) {
-    content = <EmailApp label={path.split('/')[3] || 'inbox'} />;
+    content = <ComingSoonView title="E-mail" />;
   } else if (path === '/apps/chat' || path.startsWith('/apps/chat/')) {
-    content = <ChatApp />;
-  } else if (path === '/apps/calendar') {
-    content = <CalendarAndSchedulerApp mode="calendar" />;
-  } else if (path === '/apps/scheduler') {
-    content = <CalendarAndSchedulerApp mode="scheduler" />;
+    content = <NeonChatPage />;
+  } else if (path === '/apps/calendar' || path.startsWith('/apps/calendar/')) {
+    content = <NeonEventsSuitePage defaultTab="calendrier" />;
+  } else if (path === '/apps/scheduler' || path.startsWith('/apps/scheduler/')) {
+    content = <NeonEventsSuitePage defaultTab="planificateur" />;
   } else if (path === '/apps/file-manager' || path.startsWith('/apps/file-manager/')) {
-    content = <FileManagerApp />;
-  } else if (path === '/apps/social') {
-    content = <SocialAndContentApps mode="social" subRoute="" />;
+    content = <ComingSoonView title="Fichiers" />;
+  } else if (path === '/apps/social' || path.startsWith('/apps/social/')) {
+    content = <NeonPublicationsPage defaultTab="social" />;
   } else if (path === '/apps/events' || path.startsWith('/apps/events/')) {
-    content = <SocialAndContentApps mode="events" subRoute={path === '/apps/events' ? '' : path.replace('/apps/events/', '')} />;
+    content = <NeonEventsSuitePage defaultTab="evenements" />;
   } else if (path === '/apps/members' || path.startsWith('/apps/members/')) {
-    content = <SocialAndContentApps mode="members" subRoute={path === '/apps/members' ? '' : path.replace('/apps/members/', '')} />;
-  } else if (path.startsWith('/apps/time-tracker/')) {
-    content = <SocialAndContentApps mode="time-tracker" subRoute={path.replace('/apps/time-tracker/', '')} />;
+    content = <NeonMembersPage />;
+  } else if (path === '/apps/time-tracker' || path.startsWith('/apps/time-tracker/')) {
+    content = <NeonProjectsSuitePage defaultTab="temps" />;
   } else if (path === '/apps/content' || path.startsWith('/apps/content/')) {
-    content = <SocialAndContentApps mode="content" subRoute={path === '/apps/content' ? '' : path.replace('/apps/content/', '')} />;
+    content = <NeonPublicationsPage defaultTab="contenu" />;
   } else if (path === '/pages/account') {
     content = <AccountSettingsPage />;
   } else if (path === '/pages/notifications') {
-    content = <NotificationsPage />;
+    content = <NeonNotificationsPage />;
   } else if (path === '/pages/pricing-column') {
     content = <PricingPage mode="column" />;
   } else if (path === '/pages/pricing-table') {

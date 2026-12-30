@@ -17,16 +17,11 @@ function makeSnapshot(seed: string): WorkspaceSnapshot {
   return {
     products: [{ id: seed, name: `Product ${seed}` }],
     stockMovements: [],
-    purchaseOrders: [],
-    orders: [],
-    deals: [],
     kanbanTasks: [],
     cart: [],
     wishlist: [],
-    invoices: [],
     calendarEvents: [],
-    projects: [],
-    payroll: [{ id: `PAY-${seed}`, status: 'Pending' }],
+    projects: [{ id: `PRJ-${seed}`, name: `Project ${seed}` }],
     notifications: [{ id: `N-${seed}`, unread: true }],
     emails: [{ id: `EM-${seed}`, subject: 'Update' }],
   };
@@ -71,7 +66,7 @@ test('mergeConflictingSnapshots preserves local edits while incorporating concur
   const remote = makeSnapshot('remote-2');
   const merged = mergeConflictingSnapshots(local, remote);
   assert.equal(merged.products.length, 2);
-  assert.equal(merged.payroll.length, 2);
+  assert.equal(merged.projects.length, 2);
   assert.equal(merged.emails.length, 2);
 });
 
@@ -116,7 +111,7 @@ test('reconcileWorkspaceState hydrates newer remote Neon state when queue is emp
   assert.equal(result.source, 'remote');
   assert.equal(result.shouldPush, false);
   assert.deepEqual(result.merged.products, remote.products);
-  assert.deepEqual(result.merged.payroll, remote.payroll);
+  assert.deepEqual(result.merged.projects, remote.projects);
 });
 
 test('reconcileWorkspaceState pushes initial local seed when remote has no snapshot yet', () => {

@@ -48,23 +48,15 @@ export type SyncStatusKind =
 export interface WorkspaceSnapshot {
   products: unknown[];
   stockMovements: unknown[];
-  purchaseOrders: unknown[];
-  orders: unknown[];
-  deals: unknown[];
   kanbanTasks: unknown[];
   cart: unknown[];
   wishlist: unknown[];
-  invoices: unknown[];
   calendarEvents: unknown[];
   projects: unknown[];
-  payroll: unknown[];
   notifications: unknown[];
   emails: unknown[];
   roles?: unknown[];
   employees?: unknown[];
-  auditLogs?: unknown[];
-  manufacturingOrders?: unknown[];
-  accountingEntries?: unknown[];
 }
 
 export const DEFAULT_SYNC_META: SyncMeta = {
@@ -160,29 +152,17 @@ export function mergeConflictingSnapshots<T extends WorkspaceSnapshot>(
     ...local,
     products: mergeArrayById(local.products, remote.products),
     stockMovements: mergeArrayById(local.stockMovements, remote.stockMovements),
-    purchaseOrders: mergeArrayById(local.purchaseOrders, remote.purchaseOrders),
-    orders: mergeArrayById(local.orders, remote.orders),
-    deals: mergeArrayById(local.deals, remote.deals),
     kanbanTasks: mergeArrayById(local.kanbanTasks, remote.kanbanTasks),
     cart: local.cart,
     wishlist: Array.isArray(remote.wishlist)
       ? Array.from(new Set([...(local.wishlist as string[]), ...(remote.wishlist as string[])]))
       : local.wishlist,
-    invoices: mergeArrayById(local.invoices, remote.invoices),
     calendarEvents: mergeArrayById(local.calendarEvents, remote.calendarEvents),
     projects: mergeArrayById(local.projects, remote.projects),
-    payroll: mergeArrayById(local.payroll, remote.payroll),
     notifications: mergeArrayById(local.notifications, remote.notifications),
     emails: mergeArrayById(local.emails, remote.emails),
     ...(local.roles || remote.roles ? { roles: mergeArrayById(local.roles || [], remote.roles) } : {}),
     ...(local.employees || remote.employees ? { employees: mergeArrayById(local.employees || [], remote.employees) } : {}),
-    ...(local.auditLogs || remote.auditLogs ? { auditLogs: mergeArrayById(local.auditLogs || [], remote.auditLogs) } : {}),
-    ...(local.manufacturingOrders || remote.manufacturingOrders
-      ? { manufacturingOrders: mergeArrayById(local.manufacturingOrders || [], remote.manufacturingOrders) }
-      : {}),
-    ...(local.accountingEntries || remote.accountingEntries
-      ? { accountingEntries: mergeArrayById(local.accountingEntries || [], remote.accountingEntries) }
-      : {}),
   };
 }
 
@@ -221,23 +201,15 @@ export function reconcileWorkspaceState<T extends WorkspaceSnapshot>(params: {
       ...local,
       ...(Array.isArray(remote.products) ? { products: remote.products } : {}),
       ...(Array.isArray(remote.stockMovements) ? { stockMovements: remote.stockMovements } : {}),
-      ...(Array.isArray(remote.purchaseOrders) ? { purchaseOrders: remote.purchaseOrders } : {}),
-      ...(Array.isArray(remote.orders) ? { orders: remote.orders } : {}),
-      ...(Array.isArray(remote.deals) ? { deals: remote.deals } : {}),
       ...(Array.isArray(remote.kanbanTasks) ? { kanbanTasks: remote.kanbanTasks } : {}),
       ...(Array.isArray(remote.cart) ? { cart: remote.cart } : {}),
       ...(Array.isArray(remote.wishlist) ? { wishlist: remote.wishlist } : {}),
-      ...(Array.isArray(remote.invoices) ? { invoices: remote.invoices } : {}),
       ...(Array.isArray(remote.calendarEvents) ? { calendarEvents: remote.calendarEvents } : {}),
       ...(Array.isArray(remote.projects) ? { projects: remote.projects } : {}),
-      ...(Array.isArray(remote.payroll) ? { payroll: remote.payroll } : {}),
       ...(Array.isArray(remote.notifications) ? { notifications: remote.notifications } : {}),
       ...(Array.isArray(remote.emails) ? { emails: remote.emails } : {}),
       ...(Array.isArray(remote.roles) ? { roles: remote.roles } : {}),
       ...(Array.isArray(remote.employees) ? { employees: remote.employees } : {}),
-      ...(Array.isArray(remote.auditLogs) ? { auditLogs: remote.auditLogs } : {}),
-      ...(Array.isArray(remote.manufacturingOrders) ? { manufacturingOrders: remote.manufacturingOrders } : {}),
-      ...(Array.isArray(remote.accountingEntries) ? { accountingEntries: remote.accountingEntries } : {}),
     };
     return {
       source: 'remote',

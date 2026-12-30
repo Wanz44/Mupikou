@@ -38,6 +38,7 @@ import {
 } from './server/stockStore.ts';
 import {
   createCompanyMember,
+  listCompanyMembersDirectory,
   listCompanyUsers,
   updateCompanyMember,
 } from './server/usersStore.ts';
@@ -48,6 +49,53 @@ import {
   listCompanyRoles,
   updateCompanyRole,
 } from './server/rolesStore.ts';
+import {
+  createErpRecord,
+  deleteErpRecord,
+  getErpSchemaOverview,
+  listErpRecords,
+  updateErpRecord,
+} from './server/erpStore.ts';
+import {
+  createErpDocument,
+  deleteErpDocument,
+  isDocumentResource,
+  listErpDocuments,
+  receivePurchaseOrder,
+  refundErpDocument,
+  updateErpDocument,
+} from './server/erpDocuments.ts';
+import {
+  completeManufacturingOrder,
+  createAccountingPiece,
+  createManufacturingOrder,
+  deleteAccountingPiece,
+  deleteManufacturingOrder,
+  listAccountingEntries,
+  listManufacturingOrders,
+  updateManufacturingOrder,
+} from './server/erpProdAccounting.ts';
+import {
+  listPayrollRecords,
+  listTimeTrackingRecords,
+} from './server/erpHrProjects.ts';
+import {
+  createMessage,
+  deleteMessage,
+  listMessages,
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  updateMessage,
+} from './server/erpCollab.ts';
+
+function isManufacturingResource(resource: string): boolean {
+  return resource === 'ordres_fabrication';
+}
+
+function isAccountingResource(resource: string): boolean {
+  return resource === 'ecritures_comptables' || resource === 'ecritures';
+}
 
 async function createApp() {
   const app = express();
@@ -716,6 +764,396 @@ async function createApp() {
 
   app.put('/api/stock', handleUpdateStockArticle);
   app.patch('/api/stock', handleUpdateStockArticle);
+
+  // Grouped ERP endpoint backed by Neon schema "erp" (matches Vercel /api/erp.ts)
+  app.get('/api/erp', async (req, res) => {
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
+    const resource = typeof req.query.resource === 'string' ? req.query.resource.trim().toLowerCase() : '';
+    try {
+      if (!resource || resource === 'schema') {
+        const result = await getErpSchemaOverview(session.claims);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      const params = {
+        q: typeof req.query.q === 'string' ? req.query.q : undefined,
+        id: typeof req.query.id === 'string' ? req.query.id : undefined,
+        page: typeof req.query.page === 'string' ? req.query.page : undefined,
+        pageSize: typeof req.query.pageSize === 'string' ? req.query.pageSize : undefined,
+      };
+      if (resource === 'remboursements') {
+        const targetRaw = typeof req.query.target === 'string' ? req.query.target.trim().toLowerCase() : 'factures';
+        const targetKey = targetRaw === 'commandes' ? 'commandes' : 'factures';
+        const result = await listErpDocuments(session.claims, targetKey, params, { refundedOnly: true });
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data, resource: 'remboursements', target: targetKey });
+        return;
+      }
+      if (resource === 'membres') {
+        const result = await listCompanyMembersDirectory(session.claims);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, resource: 'membres', ...result.data });
+        return;
+      }
+      const result = isManufacturingResource(resource)
+        ? await listManufacturingOrders(session.claims, params)
+        : isAccountingResource(resource)
+        ? await listAccountingEntries(session.claims, params)
+        : resource === 'paies' || resource === 'fiches_paie'
+        ? await listPayrollRecords(session.claims, params, resource)
+        : resource === 'temps'
+        ? await listTimeTrackingRecords(session.claims, params)
+        : resource === 'messages'
+        ? await listMessages(session.claims, params)
+        : resource === 'notifications'
+        ? await listNotifications(session.claims, params)
+        : isDocumentResource(resource)
+        ? await listErpDocuments(session.claims, resource, params)
+        : await listErpRecords(session.claims, resource, params);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('GET /api/erp failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service ERP.' });
+    }
+  });
+
+  app.post('/api/erp', async (req, res) => {
+    if (!isTrustedCookieRequest(req.headers)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      return;
+    }
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
+    const payload = req.body as Record<string, unknown> | undefined;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
+      return;
+    }
+    const resource = String(typeof req.query.resource === 'string' ? req.query.resource : payload.resource ?? '').trim().toLowerCase();
+    const id = typeof req.query.id === 'string' ? req.query.id : payload.id;
+    const action = String(payload.action || 'create').toLowerCase();
+    try {
+      if (action === 'receive') {
+        if (resource && resource !== 'bons_commande') {
+          res.status(400).json({ ok: false, error: 'La réception de stock est réservée aux bons de commande.' });
+          return;
+        }
+        const result = await receivePurchaseOrder(session.claims, id, payload);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (action === 'complete') {
+        if (resource && !isManufacturingResource(resource)) {
+          res.status(400).json({ ok: false, error: "L'action terminer est réservée aux ordres de fabrication." });
+          return;
+        }
+        const result = await completeManufacturingOrder(session.claims, id, payload);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (action === 'refund') {
+        const targetRaw = String(payload.target ?? (typeof req.query.target === 'string' ? req.query.target : resource)).trim().toLowerCase();
+        if (targetRaw !== 'factures' && targetRaw !== 'commandes') {
+          res.status(400).json({ ok: false, error: 'Le remboursement s’applique à une facture ou une commande.' });
+          return;
+        }
+        const result = await refundErpDocument(session.claims, targetRaw, id, payload);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (action === 'mark_read') {
+        if (resource && resource !== 'notifications') {
+          res.status(400).json({ ok: false, error: "L'action mark_read est réservée aux notifications." });
+          return;
+        }
+        const isRead = payload.isRead === undefined ? true : Boolean(payload.isRead);
+        const result = await markNotificationRead(session.claims, id, isRead);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (action === 'mark_all_read') {
+        if (resource && resource !== 'notifications') {
+          res.status(400).json({ ok: false, error: "L'action mark_all_read est réservée aux notifications." });
+          return;
+        }
+        const result = await markAllNotificationsRead(session.claims);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (action === 'update') {
+        if (isAccountingResource(resource)) {
+          res.status(400).json({
+            ok: false,
+            code: 'USE_BALANCED_PIECE',
+            error: 'Pour préserver l’équilibre débit = crédit par devise, supprimez la pièce puis saisissez une nouvelle pièce équilibrée.',
+          });
+          return;
+        }
+        const result = isManufacturingResource(resource)
+          ? await updateManufacturingOrder(session.claims, id, payload)
+          : resource === 'messages'
+          ? await updateMessage(session.claims, id, payload)
+          : isDocumentResource(resource)
+          ? await updateErpDocument(session.claims, resource, id, payload)
+          : await updateErpRecord(session.claims, resource, id, payload);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (action === 'delete') {
+        const pieceRef = typeof req.query.pieceRef === 'string' ? req.query.pieceRef : payload.pieceRef;
+        const result = isManufacturingResource(resource)
+          ? await deleteManufacturingOrder(session.claims, id)
+          : isAccountingResource(resource)
+          ? await deleteAccountingPiece(session.claims, id, pieceRef)
+          : resource === 'messages'
+          ? await deleteMessage(session.claims, id)
+          : isDocumentResource(resource)
+          ? await deleteErpDocument(session.claims, resource, id)
+          : await deleteErpRecord(session.claims, resource, id);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      const result = isManufacturingResource(resource)
+        ? await createManufacturingOrder(session.claims, payload)
+        : isAccountingResource(resource)
+        ? await createAccountingPiece(session.claims, payload)
+        : resource === 'messages'
+        ? await createMessage(session.claims, payload)
+        : isDocumentResource(resource)
+        ? await createErpDocument(session.claims, resource, payload)
+        : await createErpRecord(session.claims, resource, payload);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('POST /api/erp failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service ERP.' });
+    }
+  });
+
+  const handleUpdateErpRecord: express.RequestHandler = async (req, res) => {
+    if (!isTrustedCookieRequest(req.headers)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      return;
+    }
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
+    const payload = req.body as Record<string, unknown> | undefined;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      res.status(400).json({ ok: false, error: 'Le corps de requête doit être un objet JSON.' });
+      return;
+    }
+    const resource = String(typeof req.query.resource === 'string' ? req.query.resource : payload.resource ?? '').trim().toLowerCase();
+    const id = typeof req.query.id === 'string' ? req.query.id : payload.id;
+    const action = String(payload.action || 'update').toLowerCase();
+    try {
+      if (action === 'receive') {
+        if (resource && resource !== 'bons_commande') {
+          res.status(400).json({ ok: false, error: 'La réception de stock est réservée aux bons de commande.' });
+          return;
+        }
+        const result = await receivePurchaseOrder(session.claims, id, payload);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (action === 'complete') {
+        if (resource && !isManufacturingResource(resource)) {
+          res.status(400).json({ ok: false, error: "L'action terminer est réservée aux ordres de fabrication." });
+          return;
+        }
+        const result = await completeManufacturingOrder(session.claims, id, payload);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (action === 'refund') {
+        const targetRaw = String(payload.target ?? (typeof req.query.target === 'string' ? req.query.target : resource)).trim().toLowerCase();
+        if (targetRaw !== 'factures' && targetRaw !== 'commandes') {
+          res.status(400).json({ ok: false, error: 'Le remboursement s’applique à une facture ou une commande.' });
+          return;
+        }
+        const result = await refundErpDocument(session.claims, targetRaw, id, payload);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (action === 'mark_read') {
+        if (resource && resource !== 'notifications') {
+          res.status(400).json({ ok: false, error: "L'action mark_read est réservée aux notifications." });
+          return;
+        }
+        const isRead = payload.isRead === undefined ? true : Boolean(payload.isRead);
+        const result = await markNotificationRead(session.claims, id, isRead);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (action === 'mark_all_read') {
+        if (resource && resource !== 'notifications') {
+          res.status(400).json({ ok: false, error: "L'action mark_all_read est réservée aux notifications." });
+          return;
+        }
+        const result = await markAllNotificationsRead(session.claims);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
+        return;
+      }
+      if (isAccountingResource(resource)) {
+        res.status(400).json({
+          ok: false,
+          code: 'USE_BALANCED_PIECE',
+          error: 'Pour préserver l’équilibre débit = crédit par devise, supprimez la pièce puis saisissez une nouvelle pièce équilibrée.',
+        });
+        return;
+      }
+      const result = isManufacturingResource(resource)
+        ? await updateManufacturingOrder(session.claims, id, payload)
+        : resource === 'messages'
+        ? await updateMessage(session.claims, id, payload)
+        : isDocumentResource(resource)
+        ? await updateErpDocument(session.claims, resource, id, payload)
+        : await updateErpRecord(session.claims, resource, id, payload);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('PUT/PATCH /api/erp failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service ERP.' });
+    }
+  };
+
+  app.put('/api/erp', handleUpdateErpRecord);
+  app.patch('/api/erp', handleUpdateErpRecord);
+
+  app.delete('/api/erp', async (req, res) => {
+    if (!isTrustedCookieRequest(req.headers)) {
+      res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
+      return;
+    }
+    const session = await resolveActiveSession(req.headers);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const pwBlock = getPasswordChangeRequiredBlock(session);
+    if (pwBlock) {
+      res.status(pwBlock.status).json(pwBlock.body);
+      return;
+    }
+    const bodyObj =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const resource = String(typeof req.query.resource === 'string' ? req.query.resource : bodyObj.resource ?? '').trim().toLowerCase();
+    const id = typeof req.query.id === 'string' ? req.query.id : bodyObj.id;
+    const pieceRef = typeof req.query.pieceRef === 'string' ? req.query.pieceRef : bodyObj.pieceRef;
+    try {
+      const result = isManufacturingResource(resource)
+        ? await deleteManufacturingOrder(session.claims, id)
+        : isAccountingResource(resource)
+        ? await deleteAccountingPiece(session.claims, id, pieceRef)
+        : resource === 'messages'
+        ? await deleteMessage(session.claims, id)
+        : isDocumentResource(resource)
+        ? await deleteErpDocument(session.claims, resource, id)
+        : await deleteErpRecord(session.claims, resource, id);
+      if (!result.ok) {
+        res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+        return;
+      }
+      res.status(result.status).json({ ok: true, ...result.data });
+    } catch (error) {
+      console.error('DELETE /api/erp failed:', error);
+      res.status(500).json({ ok: false, error: 'Erreur interne sur le service ERP.' });
+    }
+  });
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {

@@ -240,7 +240,7 @@ test('custom roles work with api/users, enforce revocation immediately, and isol
     // Owner A initializes workspace snapshot
     const seed = await pushWorkspaceSnapshot(ownerA, {
       baseVersion: 0,
-      snapshot: { products: [{ id: 'p1', name: 'Tissu' }], orders: [{ id: 'o1' }] },
+      snapshot: { products: [{ id: 'p1', name: 'Tissu' }], cart: [{ id: 'c1' }] },
     });
     assert.equal(seed.ok, true);
 
@@ -249,8 +249,8 @@ test('custom roles work with api/users, enforce revocation immediately, and isol
       (
         await checkMemberSnapshotWritePermissions(
           liveBefore!.claims,
-          { products: [{ id: 'p1', name: 'Tissu' }], orders: [{ id: 'o1' }] },
-          { products: [{ id: 'p1', name: 'Tissu v2' }], orders: [{ id: 'o1' }] }
+          { products: [{ id: 'p1', name: 'Tissu' }], cart: [{ id: 'c1' }] },
+          { products: [{ id: 'p1', name: 'Tissu v2' }], cart: [{ id: 'c1' }] }
         )
       ).ok,
       true
@@ -276,8 +276,8 @@ test('custom roles work with api/users, enforce revocation immediately, and isol
 
     const syncAfterRevoke = await checkMemberSnapshotWritePermissions(
       liveAfterRevoke!.claims,
-      { products: [{ id: 'p1', name: 'Tissu' }], orders: [{ id: 'o1' }] },
-      { products: [{ id: 'p1', name: 'Tissu HACK' }], orders: [{ id: 'o1' }] }
+      { products: [{ id: 'p1', name: 'Tissu' }], cart: [{ id: 'c1' }] },
+      { products: [{ id: 'p1', name: 'Tissu HACK' }], cart: [{ id: 'c1' }] }
     );
     assert.equal(syncAfterRevoke.ok, false);
     assert.equal(syncAfterRevoke.status, 403);

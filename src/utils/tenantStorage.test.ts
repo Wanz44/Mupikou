@@ -106,12 +106,27 @@ test('two companies on the same browser localStorage share NOTHING and ignore le
     syncMeta: { workspaceId: 'ws_alpha', version: 3, lastSyncedAt: '2026-12-28T00:00:00Z', provider: 'neon-postgres', databaseConfigured: true },
   });
 
-  // All written keys for Company A are strictly prefixed by companyId AND userId
+  // All written keys for Company A are strictly prefixed by companyId AND userId;
+  // migrated ERP schema collections must NEVER be written to localStorage.
+  const erpManagedSuffixes = new Set([
+    'purchase_orders',
+    'orders',
+    'deals',
+    'invoices',
+    'payroll',
+    'audit_logs',
+    'manufacturing_orders',
+    'accounting_entries',
+  ]);
   const prefixA = `tenant:${makeTenantScopeKey(scopeA.companyId, scopeA.userId)}:`;
   for (const suffix of BUSINESS_STORAGE_SUFFIXES) {
     const fullKey = makeTenantStorageKey(scopeA, suffix);
     assert.equal(fullKey.startsWith(prefixA), true);
-    assert.equal(storage.getItem(fullKey) !== null, true);
+    if (erpManagedSuffixes.has(suffix)) {
+      assert.equal(storage.getItem(fullKey), null, `${suffix} must not be stored in localStorage`);
+    } else {
+      assert.equal(storage.getItem(fullKey) !== null, true);
+    }
   }
 
   // Company B / Bob logs in on the EXACT same browser -> sees NOTHING from Company A or legacy keys

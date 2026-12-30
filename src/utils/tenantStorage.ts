@@ -194,25 +194,26 @@ export function loadTenantBusinessState(
   return {
     products: readJsonArray(storage, key('products')),
     stockMovements: readJsonArray(storage, key('stock_movements')),
-    purchaseOrders: readJsonArray(storage, key('purchase_orders')),
-    orders: readJsonArray(storage, key('orders')),
-    deals: readJsonArray(storage, key('deals')),
+    // ERP schema collections live exclusively in Neon via /api/erp (never localStorage)
+    purchaseOrders: [],
+    orders: [],
+    deals: [],
     kanbanTasks: readJsonArray(storage, key('kanban')),
     cart: readJsonArray(storage, key('cart')),
     wishlist: readJsonArray<string>(storage, key('wishlist')),
-    invoices: readJsonArray(storage, key('invoices')),
+    invoices: [],
     calendarEvents: readJsonArray(storage, key('events')),
     projects: readJsonArray(storage, key('projects')),
-    payroll: readJsonArray(storage, key('payroll')),
+    payroll: [],
     notifications: readJsonArray(storage, key('notifications')),
     emails: readJsonArray(storage, key('emails')),
     // System roles are kept in memory; Neon mupikou_roles is the single source of truth
     roles: INITIAL_ERP_ROLES.map((r) => ({ ...r, permissionIds: [...r.permissionIds] })),
     employees: readJsonArray(storage, key('erp_employees')),
     activeEmployeeId: readJsonString(storage, key('active_employee_id')),
-    auditLogs: readJsonArray(storage, key('audit_logs')),
-    manufacturingOrders: readJsonArray(storage, key('manufacturing_orders')),
-    accountingEntries: readJsonArray(storage, key('accounting_entries')),
+    auditLogs: [],
+    manufacturingOrders: [],
+    accountingEntries: [],
     pendingQueue: readJsonArray<PendingSyncOp>(storage, key(SYNC_QUEUE_KEY)),
     syncMeta: readJsonMeta(storage, key(SYNC_META_KEY), workspaceId),
   };
@@ -233,23 +234,15 @@ export function saveTenantBusinessState(
   };
   set('products', state.products);
   set('stock_movements', state.stockMovements);
-  set('purchase_orders', state.purchaseOrders);
-  set('orders', state.orders);
-  set('deals', state.deals);
   set('kanban', state.kanbanTasks);
   set('cart', state.cart);
   set('wishlist', state.wishlist);
-  set('invoices', state.invoices);
   set('events', state.calendarEvents);
   set('projects', state.projects);
-  set('payroll', state.payroll);
   set('notifications', state.notifications);
   set('emails', state.emails);
   set('erp_employees', state.employees);
   set('active_employee_id', state.activeEmployeeId);
-  set('audit_logs', state.auditLogs);
-  set('manufacturing_orders', state.manufacturingOrders);
-  set('accounting_entries', state.accountingEntries);
   set(SYNC_QUEUE_KEY, state.pendingQueue);
   set(SYNC_META_KEY, state.syncMeta);
 }
@@ -282,41 +275,25 @@ export function clearTenantStorage(
 export function hasBusinessSnapshotData(snapshot: {
   products?: unknown[];
   stockMovements?: unknown[];
-  purchaseOrders?: unknown[];
-  orders?: unknown[];
-  deals?: unknown[];
   kanbanTasks?: unknown[];
   cart?: unknown[];
   wishlist?: unknown[];
-  invoices?: unknown[];
   calendarEvents?: unknown[];
   projects?: unknown[];
-  payroll?: unknown[];
   notifications?: unknown[];
   emails?: unknown[];
   employees?: unknown[];
-  auditLogs?: unknown[];
-  manufacturingOrders?: unknown[];
-  accountingEntries?: unknown[];
 }): boolean {
   return [
     snapshot.products,
     snapshot.stockMovements,
-    snapshot.purchaseOrders,
-    snapshot.orders,
-    snapshot.deals,
     snapshot.kanbanTasks,
     snapshot.cart,
     snapshot.wishlist,
-    snapshot.invoices,
     snapshot.calendarEvents,
     snapshot.projects,
-    snapshot.payroll,
     snapshot.notifications,
     snapshot.emails,
     snapshot.employees,
-    snapshot.auditLogs,
-    snapshot.manufacturingOrders,
-    snapshot.accountingEntries,
   ].some((arr) => Array.isArray(arr) && arr.length > 0);
 }

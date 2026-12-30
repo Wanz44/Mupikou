@@ -579,17 +579,29 @@ export function canReadModule(
 export function getRequiredModuleForPath(path: string): ErpModule | null {
   if (path === '/' || path === '/dashboard/ecommerce' || path === '/dashboard/stock') return 'dashboard';
   if (path === '/dashboard/analytics') return 'analytics';
-  if (path === '/dashboard/crm' || path.startsWith('/apps/crm') || path.startsWith('/ventes/clients')) return 'clients';
-  if (path === '/dashboard/project' || path.startsWith('/apps/project') || path.startsWith('/apps/kanban')) return 'production';
+  if (
+    path === '/dashboard/crm' ||
+    path.startsWith('/apps/crm') ||
+    path.startsWith('/ventes/clients') ||
+    path.startsWith('/ventes/opportunites')
+  ) {
+    return 'clients';
+  }
+  if (
+    path === '/dashboard/project' ||
+    path === '/dashboard/time-tracker' ||
+    path.startsWith('/apps/project') ||
+    path.startsWith('/apps/kanban') ||
+    path.startsWith('/apps/time-tracker')
+  ) {
+    return 'production';
+  }
   if (
     path === '/dashboard/hrm' ||
-    path === '/dashboard/time-tracker' ||
     path === '/dashboard/hiring' ||
     path === '/dashboard/employee' ||
     path.startsWith('/apps/hrm') ||
-    path.startsWith('/apps/hiring') ||
-    path.startsWith('/apps/time-tracker') ||
-    path.startsWith('/apps/members')
+    path.startsWith('/apps/hiring')
   ) {
     return 'hr';
   }
@@ -615,7 +627,19 @@ export function getRequiredModuleForPath(path: string): ErpModule | null {
   if (path.startsWith('/apps/ecommerce/customer/')) {
     return 'marketplace';
   }
-  if (path.startsWith('/apps/email') || path.startsWith('/apps/chat')) {
+  if (
+    path.startsWith('/apps/members') ||
+    path.startsWith('/apps/chat') ||
+    path.startsWith('/apps/calendar') ||
+    path.startsWith('/apps/scheduler') ||
+    path.startsWith('/apps/events') ||
+    path.startsWith('/apps/social') ||
+    path.startsWith('/apps/content') ||
+    path === '/pages/notifications'
+  ) {
+    return 'dashboard';
+  }
+  if (path.startsWith('/apps/email')) {
     return 'support';
   }
   return null;
@@ -626,13 +650,12 @@ const AUTHORIZED_LANDING_CANDIDATES: ReadonlyArray<{ permissionId: string; path:
   { permissionId: 'products:read', path: '/stock/articles' },
   { permissionId: 'vendors:read', path: '/achats/bons-de-commande' },
   { permissionId: 'sales:read', path: '/ventes/commandes' },
-  { permissionId: 'clients:read', path: '/apps/crm/deals' },
+  { permissionId: 'clients:read', path: '/ventes/opportunites' },
   { permissionId: 'production:read', path: '/apps/production/orders' },
   { permissionId: 'accounting:read', path: '/apps/accounting/treasury' },
   { permissionId: 'hr:read', path: '/apps/hrm/payroll' },
   { permissionId: 'analytics:read', path: '/dashboard/analytics' },
   { permissionId: 'support:read', path: '/apps/email/inbox' },
-  { permissionId: 'marketplace:read', path: '/apps/ecommerce/customer/products' },
   { permissionId: 'admin:read', path: '/apps/admin/users' },
 ];
 

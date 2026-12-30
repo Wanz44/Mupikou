@@ -147,6 +147,99 @@ export async function listCompanyUsers(
   };
 }
 
+export interface CompanyMemberDirectoryItem {
+  id: string;
+  name: string;
+  email: string;
+  role: 'owner' | 'member';
+  rbacRoleId: string;
+  actif: boolean;
+  createdAt: string;
+}
+
+/**
+ * Safe read-only directory of the caller's company users (mupikou_users).
+ * NEVER selects or returns password_hash, password, failed_attempts, locked_until, super_admin, or doit_changer_mdp.
+ */
+export async function listCompanyMembersDirectory(
+  claims: SessionTokenPayload
+): Promise<UsersStoreResult<{ items: CompanyMemberDirectoryItem[]; databaseConfigured: boolean }>> {
+  const isPrivileged = claims.role === 'owner' || claims.rbacRoleId === 'role_admin';
+  const perms = Array.isArray(claims.permissions) ? claims.permissions : [];
+  if (!isPrivileged && !perms.includes('dashboard:read') && !perms.includes('admin:read') && !perms.includes('support:read')) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'PERMISSION_DENIED',
+      error: 'Permission insuffisante pour consulter les membres de l’entreprise.',
+    };
+  }
+
+  if (isAuthDatabaseConfigured()) {
+    try {
+      const sql = await ensureAuthSchema();
+      if (!sql) {
+        return { ok: true, status: 200, data: { items: [], databaseConfigured: false } };
+      }
+      const rows = (await sql`
+        SELECT id, email, name, role, rbac_role_id, actif, created_at
+        FROM mupikou_users
+        WHERE company_id = ${claims.companyId}
+        ORDER BY (CASE WHEN role = 'owner' THEN 0 ELSE 1 END), name ASC
+      `) as Array<{
+        id: string;
+        email: string;
+        name: string;
+        role: string;
+        rbac_role_id: string | null;
+        actif: boolean | null;
+        created_at: string | Date | null;
+      }>;
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          items: rows.map((row) => ({
+            id: String(row.id),
+            email: String(row.email),
+            name: String(row.name),
+            role: row.role === 'member' ? 'member' : 'owner',
+            rbacRoleId: row.role === 'owner' ? 'role_admin' : String(row.rbac_role_id || 'role_sales'),
+            actif: row.actif !== false,
+            createdAt: row.created_at ? new Date(row.created_at).toISOString() : '',
+          })),
+          databaseConfigured: true,
+        },
+      };
+    } catch (err) {
+      console.error('[usersStore] listCompanyMembersDirectory error:', err);
+      return {
+        ok: false,
+        status: 500,
+        code: 'DATABASE_ERROR',
+        error: 'Impossible de charger les membres depuis Neon.',
+      };
+    }
+  }
+
+  const memUsers = listMemoryUsersByCompany(claims.companyId)
+    .map((u) => ({
+      id: u.id,
+      email: u.email,
+      name: u.name,
+      role: u.role,
+      rbacRoleId: u.role === 'owner' ? 'role_admin' : u.rbacRoleId,
+      actif: u.actif !== false,
+      createdAt: u.createdAt,
+    }))
+    .sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name, 'fr') : a.role === 'owner' ? -1 : 1));
+  return {
+    ok: true,
+    status: 200,
+    data: { items: memUsers, databaseConfigured: false },
+  };
+}
+
 export async function createCompanyMember(
   claims: SessionTokenPayload,
   input: Record<string, unknown>

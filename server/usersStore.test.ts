@@ -284,14 +284,14 @@ test('api/sync denies members overwriting company collections outside their role
     assert.equal(memberBootstrap.ok, false);
     assert.equal(memberBootstrap.status, 403);
 
-    // Owner initializes workspace
+    // Owner initializes workspace with active snapshot keys only
     const ownerSeed = await pushWorkspaceSnapshot(ownerClaims, {
       baseVersion: 0,
       snapshot: {
         products: [{ id: 'p1', name: 'Chaise' }],
-        orders: [{ id: 'o1', total: 100 }],
-        payroll: [{ id: 'pay1', net: 500 }],
-        accountingEntries: [{ id: 'acc1', amount: 1000 }],
+        cart: [{ id: 'c1', qty: 1 }],
+        projects: [{ id: 'proj1', name: 'Atelier' }],
+        emails: [{ id: 'em1', subject: 'Hello' }],
       },
     });
     assert.equal(ownerSeed.ok, true);
@@ -301,51 +301,50 @@ test('api/sync denies members overwriting company collections outside their role
       baseVersion: 1,
       snapshot: {
         products: [{ id: 'p1', name: 'HACKED' }],
-        orders: [{ id: 'o1', total: 100 }],
-        payroll: [{ id: 'pay1', net: 500 }],
-        accountingEntries: [{ id: 'acc1', amount: 1000 }],
+        cart: [{ id: 'c1', qty: 1 }],
+        projects: [{ id: 'proj1', name: 'Atelier' }],
+        emails: [{ id: 'em1', subject: 'Hello' }],
       },
     });
     assert.equal(badProducts.ok, false);
     assert.equal(badProducts.status, 403);
 
-    // Sales member tries to overwrite payroll -> 403
-    const badPayroll = await pushWorkspaceSnapshot(salesClaims, {
+    // Sales member tries to overwrite projects -> 403
+    const badProjects = await pushWorkspaceSnapshot(salesClaims, {
       baseVersion: 1,
       snapshot: {
         products: [{ id: 'p1', name: 'Chaise' }],
-        orders: [{ id: 'o1', total: 100 }],
-        payroll: [{ id: 'pay1', net: 999999 }],
-        accountingEntries: [{ id: 'acc1', amount: 1000 }],
+        cart: [{ id: 'c1', qty: 1 }],
+        projects: [{ id: 'proj1', name: 'HACKED' }],
+        emails: [{ id: 'em1', subject: 'Hello' }],
       },
     });
-    assert.equal(badPayroll.ok, false);
-    assert.equal(badPayroll.status, 403);
+    assert.equal(badProjects.ok, false);
+    assert.equal(badProjects.status, 403);
 
-    // Sales member tries to overwrite accountingEntries -> 403
-    const badAccounting = await pushWorkspaceSnapshot(salesClaims, {
+    // Sales member tries to overwrite employees (admin:*) -> 403
+    const badEmployees = await pushWorkspaceSnapshot(salesClaims, {
       baseVersion: 1,
       snapshot: {
         products: [{ id: 'p1', name: 'Chaise' }],
-        orders: [{ id: 'o1', total: 100 }],
-        payroll: [{ id: 'pay1', net: 500 }],
-        accountingEntries: [{ id: 'acc1', amount: 0 }],
+        cart: [{ id: 'c1', qty: 1 }],
+        projects: [{ id: 'proj1', name: 'Atelier' }],
+        employees: [{ id: 'emp1', role: 'HACKED' }],
       },
     });
-    assert.equal(badAccounting.ok, false);
-    assert.equal(badAccounting.status, 403);
+    assert.equal(badEmployees.ok, false);
+    assert.equal(badEmployees.status, 403);
 
-    // Sales member updating ONLY orders succeeds (200)
-    const allowedOrders = await pushWorkspaceSnapshot(salesClaims, {
+    // Sales member updating ONLY cart (sales:create/update) succeeds (200)
+    const allowedCart = await pushWorkspaceSnapshot(salesClaims, {
       baseVersion: 1,
       snapshot: {
         products: [{ id: 'p1', name: 'Chaise' }],
-        orders: [{ id: 'o1', total: 100 }, { id: 'o2', total: 250 }],
-        payroll: [{ id: 'pay1', net: 500 }],
-        accountingEntries: [{ id: 'acc1', amount: 1000 }],
+        cart: [{ id: 'c1', qty: 1 }, { id: 'c2', qty: 2 }],
+        projects: [{ id: 'proj1', name: 'Atelier' }],
       },
     });
-    assert.equal(allowedOrders.ok, true);
+    assert.equal(allowedCart.ok, true);
   } finally {
     if (prevUrl !== undefined) process.env.DATABASE_URL = prevUrl;
   }

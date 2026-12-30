@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
 import { Can } from '../../components/auth/Can';
+import { NeonErpResourcePage } from './NeonErpResourcePage';
 import { ConfirmDialog } from '../../components/shell/ConfirmDialog';
 import {
   ERP_MODULES_META,
@@ -1226,9 +1227,9 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
           </div>
           <div className="p-4 rounded-xl border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] flex items-start justify-between">
             <div>
-              <div className="text-xs text-slate-500">{tr('Audit Trail Events', 'Événements audités', 'Eventos auditados', 'Audit-Einträge')}</div>
-              <div className="text-2xl font-bold tabular-nums mt-1">{auditLogs.length}</div>
-              <div className="text-xs text-slate-500 mt-1">{tr('Synced with Neon & localStorage', 'Synchronisés Neon & local', 'Sincronizado', 'Synchronisiert')}</div>
+              <div className="text-xs text-slate-500">{tr('Audit Trail', "Journal d'audit", 'Auditoría', 'Audit')}</div>
+              <div className="text-lg font-bold mt-1">erp.journal_audit</div>
+              <div className="text-xs text-slate-500 mt-1">{tr('Neon source of truth', 'Source unique Neon', 'Fuente Neon', 'Neon-Quelle')}</div>
             </div>
             <ScrollText className="w-5 h-5 text-emerald-600" />
           </div>
@@ -1246,58 +1247,13 @@ export function ErpAdminRbacApp({ subRoute }: { subRoute: string }) {
               </div>
             }
           >
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={logSearch}
-                    onChange={(e) => setLogSearch(e.target.value)}
-                    placeholder={tr('Filter by actor, action, details...', 'Filtrer par employé, action, détail...', 'Filtrar registros...', 'Protokolle filtern...')}
-                    className="pl-8 pr-3 py-1.5 w-72 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs outline-none"
-                  />
-                </div>
-                <select
-                  value={logModule}
-                  onChange={(e) => setLogModule(e.target.value as 'all' | ErpModule)}
-                  className="px-3 py-1.5 rounded-lg border border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs"
-                >
-                  <option value="all">{tr('All Modules', 'Tous les modules', 'Todos los módulos', 'Alle Module')}</option>
-                  {ERP_MODULES_META.map((m) => (
-                    <option key={m.id} value={m.id}>{tr(m.labelEn, m.labelFr)}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="overflow-x-auto border border-[var(--aurora-border)] rounded-xl">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-[var(--aurora-border)] bg-[var(--aurora-surface-subtle)] text-xs font-semibold text-slate-500">
-                      <th className="py-3 px-4">{tr('Timestamp', 'Horodatage', 'Fecha/Hora', 'Zeitstempel')}</th>
-                      <th className="py-3 px-4">{tr('Actor & Role', 'Utilisateur & Rôle', 'Usuario y Rol', 'Benutzer & Rolle')}</th>
-                      <th className="py-3 px-4">{tr('Module', 'Module', 'Módulo', 'Modul')}</th>
-                      <th className="py-3 px-4">{tr('Action', 'Action', 'Acción', 'Aktion')}</th>
-                      <th className="py-3 px-4">{tr('Details', 'Détails', 'Detalles', 'Details')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--aurora-border)] text-xs">
-                    {filteredLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="py-3 px-4 font-mono-num text-slate-500 whitespace-nowrap">{log.timestamp}</td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <div className="font-semibold text-slate-900 dark:text-white">{log.userName}</div>
-                          <div className="text-[11px] text-slate-500">{log.roleName}</div>
-                        </td>
-                        <td className="py-3 px-4 font-mono-num text-[var(--aurora-primary)]">{log.module}</td>
-                        <td className="py-3 px-4 font-mono-num font-semibold">{log.action}</td>
-                        <td className="py-3 px-4 text-slate-600 dark:text-slate-300">{log.details}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <NeonErpResourcePage
+              resource="journal_audit"
+              title="Journal d'audit"
+              module="admin"
+              readOnly
+              embedded
+            />
           </Can>
         ) : (
           <AdminRolesNeonPanel onRolesCount={setRolesCount} />

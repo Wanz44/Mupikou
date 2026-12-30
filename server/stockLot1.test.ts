@@ -92,13 +92,24 @@ test('filterNavSectionsByPermission hides comingSoon items from non-owners', () 
   assert.ok(allItems.some((item) => item.id === 'stock-articles'));
   assert.ok(allItems.some((item) => item.id === 'adm-users'));
   assert.ok(allItems.some((item) => item.id === 'adm-rbac'));
+  assert.ok(allItems.some((item) => item.id === 'adm-logs'));
+  assert.ok(sections.some((s) => s.id === 'achats'));
+  assert.ok(sections.some((s) => s.id === 'ventes'));
+  assert.ok(sections.some((s) => s.id === 'operations'));
 
-  // Disconnected sections/items are hidden
-  assert.equal(sections.some((s) => s.id === 'achats'), false);
-  assert.equal(sections.some((s) => s.id === 'ventes'), false);
-  assert.equal(sections.some((s) => s.id === 'operations'), false);
-  assert.equal(sections.some((s) => s.id === 'outils'), false);
-  assert.equal(allItems.some((item) => item.id === 'adm-logs'), false);
+  // Connected project & collaborative tools are now visible when permitted; only email & files stay hidden
+  assert.ok(allItems.some((item) => item.id === 'outils-projets'));
+  assert.ok(allItems.some((item) => item.id === 'outils-kanban'));
+  assert.ok(allItems.some((item) => item.id === 'outils-temps'));
+  assert.ok(allItems.some((item) => item.id === 'outils-calendrier'));
+  assert.ok(allItems.some((item) => item.id === 'outils-planificateur'));
+  assert.ok(allItems.some((item) => item.id === 'outils-evenements'));
+  assert.ok(allItems.some((item) => item.id === 'outils-chat'));
+  assert.ok(allItems.some((item) => item.id === 'outils-social'));
+  assert.ok(allItems.some((item) => item.id === 'outils-membres'));
+  assert.ok(allItems.some((item) => item.id === 'outils-notifications'));
+  assert.equal(allItems.some((item) => item.id === 'outils-email'), false);
+  assert.equal(allItems.some((item) => item.id === 'outils-fichiers'), false);
 });
 
 test('filterNavSectionsByPermission shows comingSoon items with badge to owner only', () => {
@@ -117,6 +128,9 @@ test('filterNavSectionsByPermission shows comingSoon items with badge to owner o
   const stockDashboard = allItems.find((item) => item.id === 'stock-dashboard');
   assert.ok(stockDashboard);
   assert.equal(stockDashboard.badge, undefined);
+  const admLogs = allItems.find((item) => item.id === 'adm-logs');
+  assert.ok(admLogs);
+  assert.equal(admLogs.badge, undefined);
 });
 
 test('filterNavSectionsByPermission still enforces RBAC on connected modules for non-owners', () => {

@@ -6,23 +6,15 @@ import { resolvePermissionsForUser } from './rolesStore.ts';
 export const WORKSPACE_SNAPSHOT_KEYS = [
   'products',
   'stockMovements',
-  'purchaseOrders',
-  'orders',
-  'deals',
   'kanbanTasks',
   'cart',
   'wishlist',
-  'invoices',
   'calendarEvents',
   'projects',
-  'payroll',
   'notifications',
   'emails',
   'roles',
   'employees',
-  'auditLogs',
-  'manufacturingOrders',
-  'accountingEntries',
 ] as const;
 
 export type WorkspaceSnapshotKey = (typeof WORKSPACE_SNAPSHOT_KEYS)[number];
@@ -233,15 +225,8 @@ async function ensureNeonSchema(): Promise<NeonQueryFunction<false, false> | nul
 export const SNAPSHOT_KEY_REQUIRED_PERMISSIONS: Record<WorkspaceSnapshotKey, string[]> = {
   products: ['products:create', 'products:update', 'products:delete', 'products:adjust_stock'],
   stockMovements: ['products:adjust_stock'],
-  purchaseOrders: ['vendors:create', 'vendors:update', 'vendors:delete'],
-  orders: ['sales:create', 'sales:update', 'sales:delete'],
-  invoices: ['sales:create', 'sales:update', 'sales:delete'],
-  deals: ['clients:create', 'clients:update', 'clients:delete'],
-  manufacturingOrders: ['production:create', 'production:update', 'production:approve', 'production:delete'],
   projects: ['production:create', 'production:update', 'production:delete'],
   kanbanTasks: ['production:create', 'production:update', 'production:delete'],
-  accountingEntries: ['accounting:create', 'accounting:update'],
-  payroll: ['hr:create', 'hr:update', 'hr:delete'],
   emails: ['support:create', 'support:update', 'support:delete'],
   notifications: ['support:update', 'admin:update'],
   cart: ['sales:create', 'sales:update', 'marketplace:sync'],
@@ -249,7 +234,6 @@ export const SNAPSHOT_KEY_REQUIRED_PERMISSIONS: Record<WorkspaceSnapshotKey, str
   calendarEvents: ['production:update', 'sales:update', 'clients:update', 'hr:update', 'admin:update'],
   roles: ['admin:create', 'admin:update', 'admin:delete'],
   employees: ['admin:create', 'admin:update', 'admin:delete'],
-  auditLogs: ['admin:create', 'admin:update', 'admin:delete'],
 };
 
 export async function checkMemberSnapshotWritePermissions(
@@ -612,35 +596,8 @@ export async function pushWorkspaceSnapshot(claims: SessionTokenPayload, input: 
   }
 
   // Note: mupikou_roles and mupikou_role_permissions are managed exclusively by /api/roles.
-
-  if (Array.isArray(input.snapshot.auditLogs)) {
-    for (const rawLog of input.snapshot.auditLogs.slice(0, 50)) {
-      if (!rawLog || typeof rawLog !== 'object') continue;
-      const logObj = rawLog as {
-        id?: unknown;
-        userId?: unknown;
-        userName?: unknown;
-        action?: unknown;
-        module?: unknown;
-        details?: unknown;
-      };
-      const logId = typeof logObj.id === 'string' ? `${claims.companyId}_${logObj.id}`.slice(0, 96) : '';
-      if (!logId) continue;
-      await sql`
-        INSERT INTO mupikou_audit_logs (id, company_id, user_id, user_name, action, module, details)
-        VALUES (
-          ${logId},
-          ${claims.companyId},
-          ${String(logObj.userId || claims.sub).slice(0, 64)},
-          ${String(logObj.userName || claims.name).slice(0, 100)},
-          ${String(logObj.action || 'update').slice(0, 64)},
-          ${String(logObj.module || 'admin').slice(0, 40)},
-          ${String(logObj.details || '').slice(0, 300)}
-        )
-        ON CONFLICT (id) DO NOTHING
-      `;
-    }
-  }
+  // Note: purchaseOrders, orders, deals, invoices, manufacturingOrders, accountingEntries, payroll,
+  // and journal_audit are managed exclusively by /api/erp (Neon schema "erp").
 
   return {
     ok: true as const,
