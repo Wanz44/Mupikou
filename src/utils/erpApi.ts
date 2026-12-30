@@ -982,3 +982,276 @@ export async function markAllNotificationsReadItem(
   });
   return parseResponse(res);
 }
+
+// ============================================================================
+// Tableaux de bord agrégés côté serveur (erp.* & stock.*)
+// ============================================================================
+
+export type DashboardType =
+  | 'project'
+  | 'crm'
+  | 'analytics'
+  | 'hrm'
+  | 'time'
+  | 'hiring'
+  | 'employee';
+
+export interface CountBucket {
+  label: string;
+  count: number;
+}
+
+export interface CurrencyTotalBucket {
+  currency: string;
+  count: number;
+  totalAmount: number;
+}
+
+export interface DocumentCurrencyBucket {
+  currency: string;
+  documentCount: number;
+  totalHt: number;
+  taxAmount: number;
+  totalTtc: number;
+}
+
+export interface CurrencyBalanceBucket {
+  currency: string;
+  count: number;
+  totalDebit: number;
+  totalCredit: number;
+  balanced: boolean;
+}
+
+export interface UnitStockBucket {
+  unite: string;
+  articlesCount: number;
+  entrees: number;
+  sorties: number;
+  stockFinal: number;
+}
+
+export interface DurationBucket {
+  label: string;
+  entryCount: number;
+  totalValue: number;
+  unit: TimeDurationUnit;
+}
+
+export interface DateDurationPoint {
+  date: string;
+  entryCount: number;
+  totalValue: number;
+  unit: TimeDurationUnit;
+}
+
+export interface ProjectDashboardData {
+  type: 'project';
+  hasData: boolean;
+  generatedAt: string;
+  tables: { projets: string | null; taches: string | null; temps: string | null };
+  totals: {
+    projets: number;
+    taches: number;
+    tempsEntries: number;
+  };
+  projetsByStatus: CountBucket[];
+  tachesByStatus: CountBucket[];
+  tachesByPriority: CountBucket[];
+  timeSummary: {
+    unit: TimeDurationUnit;
+    column: string | null;
+    totalValue: number;
+    entryCount: number;
+  } | null;
+}
+
+export interface CrmDashboardData {
+  type: 'crm';
+  hasData: boolean;
+  generatedAt: string;
+  tables: { clients: string | null; opportunites: string | null };
+  totals: {
+    clients: number;
+    opportunites: number;
+  };
+  clientsByStatus: CountBucket[];
+  opportunitesByStage: CountBucket[];
+  pipelineByCurrency: CurrencyTotalBucket[];
+}
+
+export interface HrDashboardData {
+  type: 'hrm';
+  hasData: boolean;
+  generatedAt: string;
+  tables: { employes: string | null; paies: string | null };
+  totals: {
+    employes: number;
+    paies: number;
+  };
+  employesByStatus: CountBucket[];
+  employesByDepartment: CountBucket[];
+  employesByContract: CountBucket[];
+  paiesByStatus: CountBucket[];
+  paiesByCurrency: CurrencyTotalBucket[];
+}
+
+export interface TimeDashboardData {
+  type: 'time';
+  hasData: boolean;
+  generatedAt: string;
+  tables: { temps: string | null; projets: string | null; taches: string | null };
+  totals: {
+    entries: number;
+    projets: number;
+    taches: number;
+  };
+  durationSummary: {
+    unit: TimeDurationUnit;
+    column: string | null;
+    totalValue: number;
+    entryCount: number;
+  } | null;
+  byProject: DurationBucket[];
+  byUser: DurationBucket[];
+  dailySeries: DateDurationPoint[];
+}
+
+export interface HiringDashboardData {
+  type: 'hiring';
+  hasData: boolean;
+  generatedAt: string;
+  tables: { offres_emploi: string | null; candidatures: string | null };
+  totals: {
+    offres: number;
+    candidatures: number;
+  };
+  offresByStatus: CountBucket[];
+  offresByDepartment: CountBucket[];
+  candidaturesByStatus: CountBucket[];
+  candidaturesByOffer: CountBucket[];
+}
+
+export interface EmployeeDashboardData {
+  type: 'employee';
+  hasData: boolean;
+  generatedAt: string;
+  tables: {
+    employes: string | null;
+    paies: string | null;
+    taches: string | null;
+    temps: string | null;
+  };
+  productionAllowed: boolean;
+  totals: {
+    employes: number;
+    paies: number;
+    taches: number | null;
+    tempsEntries: number | null;
+  };
+  employesByStatus: CountBucket[];
+  employesByDepartment: CountBucket[];
+  employesByPosition: CountBucket[];
+  paiesByCurrency: CurrencyTotalBucket[];
+  tachesByStatus: CountBucket[] | null;
+  timeSummary: {
+    unit: TimeDurationUnit;
+    column: string | null;
+    totalValue: number;
+    entryCount: number;
+  } | null;
+}
+
+export interface AnalyticsDashboardData {
+  type: 'analytics';
+  hasData: boolean;
+  generatedAt: string;
+  sections: {
+    stock: {
+      allowed: boolean;
+      available: boolean;
+      totalArticles: number;
+      alertCount: number;
+      ruptureCount: number;
+      entreesCount: number;
+      sortiesCount: number;
+      totalMovementsCount: number;
+      byUnit: UnitStockBucket[];
+    };
+    sales: {
+      allowed: boolean;
+      commandesCount: number;
+      facturesCount: number;
+      commandesByCurrency: DocumentCurrencyBucket[];
+      facturesByCurrency: DocumentCurrencyBucket[];
+    };
+    purchases: {
+      allowed: boolean;
+      fournisseursCount: number;
+      bonsCommandeCount: number;
+      bonsCommandeByCurrency: DocumentCurrencyBucket[];
+    };
+    crm: {
+      allowed: boolean;
+      clientsCount: number;
+      opportunitesCount: number;
+      pipelineByCurrency: CurrencyTotalBucket[];
+    };
+    production: {
+      allowed: boolean;
+      ordresCount: number;
+      projetsCount: number;
+      tachesCount: number;
+      tempsEntriesCount: number;
+      ordresByStatus: CountBucket[];
+      timeSummary: {
+        unit: TimeDurationUnit;
+        totalValue: number;
+        entryCount: number;
+      } | null;
+    };
+    accounting: {
+      allowed: boolean;
+      ecrituresCount: number;
+      balanceByCurrency: CurrencyBalanceBucket[];
+    };
+    hr: {
+      allowed: boolean;
+      employesCount: number;
+      paiesCount: number;
+      offresCount: number;
+      candidaturesCount: number;
+      paiesByCurrency: CurrencyTotalBucket[];
+    };
+  };
+}
+
+export type DashboardPayload =
+  | ProjectDashboardData
+  | CrmDashboardData
+  | AnalyticsDashboardData
+  | HrDashboardData
+  | TimeDashboardData
+  | HiringDashboardData
+  | EmployeeDashboardData;
+
+export async function fetchErpDashboard<T extends DashboardPayload = DashboardPayload>(
+  type: DashboardType,
+  token?: string | null
+): Promise<ErpApiResult<T>> {
+  if (isOffline()) {
+    return {
+      ok: false,
+      status: 0,
+      code: 'OFFLINE',
+      error: 'Vous êtes hors connexion. Impossible de charger ce tableau de bord.',
+    };
+  }
+  const qs = new URLSearchParams({ resource: 'dashboard', type });
+  const res = await fetch(`/api/erp?${qs.toString()}`, {
+    credentials: 'same-origin',
+    headers: makeHeaders(token),
+  });
+  return parseResponse<T>(res);
+}
+

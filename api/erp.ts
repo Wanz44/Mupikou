@@ -43,6 +43,7 @@ import {
   updateMessage,
 } from '../server/erpCollab.ts';
 import { listCompanyMembersDirectory } from '../server/usersStore.ts';
+import { getErpDashboard } from '../server/erpDashboards.ts';
 
 function isManufacturingResource(resource: string): boolean {
   return resource === 'ordres_fabrication';
@@ -137,6 +138,17 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
           return;
         }
         res.status(result.status).json({ ok: true, resource: 'membres', ...result.data });
+        return;
+      }
+
+      if (resource === 'dashboard') {
+        const dashType = getQueryParam(req.query, 'type') || '';
+        const result = await getErpDashboard(claims, dashType);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
         return;
       }
 

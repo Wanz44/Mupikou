@@ -4,6 +4,7 @@ import { resolvePermissionsForUser } from './rolesStore.ts';
 import {
   ERP_RESOURCES,
   ERP_SYSTEM_COLUMNS,
+  buildAtomicDocWithLinesCte,
   buildAuditInsertQuery,
   checkErpPermission,
   coerceColumnValue,
@@ -14,11 +15,13 @@ import {
   isTextColumn,
   loadErpSchema,
   mapPgError,
+  parseAtomicDocWithLinesRow,
   pickFirstExistingColumn,
   quoteIdent,
   resolveTableForResource,
   serializeColumnsForClient,
   stripCompanyId,
+  type AtomicLineInsertSpec,
   type ErpColumnMeta,
   type ErpQuerySpec,
   type ErpResourceDefinition,
@@ -307,6 +310,66 @@ function normalizeIncomingLines(
     });
   }
   return { ok: true, lines: normalized };
+}
+
+function buildDocumentLineSpec(
+  linesTable: ErpTableMeta,
+  cols: LinesColumnMapping,
+  companyId: string,
+  documentType: ErpDocumentType,
+  line: NormalizedLineInput,
+  lineIndex: number
+): { ok: true; spec: AtomicLineInsertSpec } | { ok: false; error: string } {
+  const computed = computeLineTotals(line);
+  const colNames: string[] = [];
+  const values: unknown[] = [];
+  const used = new Set<string>();
+
+  const push = (colName: string, value: unknown) => {
+    if (used.has(colName) || !linesTable.columnMap.has(colName)) return;
+    used.add(colName);
+    colNames.push(colName);
+    values.push(value);
+  };
+
+  const idCol = linesTable.columnMap.get('id');
+  if (idCol) {
+    const gen = generateIdForColumn(idCol, 'LIG');
+    if (!gen.auto) push('id', gen.value);
+  }
+  push('company_id', companyId);
+  push(cols.documentTypeCol.name, documentType);
+  used.add(cols.documentIdCol.name);
+  if (cols.refCol && line.reference !== undefined) push(cols.refCol.name, line.reference);
+  if (cols.descCol && line.designation !== undefined) push(cols.descCol.name, line.designation);
+  if (cols.unitCol && line.unite !== undefined) push(cols.unitCol.name, line.unite);
+  if (cols.qtyCol) push(cols.qtyCol.name, line.quantite);
+  if (cols.unitPriceCol) push(cols.unitPriceCol.name, line.prix_unitaire);
+  if (cols.taxCol) push(cols.taxCol.name, line.tva);
+  if (cols.discountCol) push(cols.discountCol.name, line.remise);
+  if (cols.lineTotalCol) push(cols.lineTotalCol.name, computed.lineHt);
+  if (cols.lineTaxAmountCol) push(cols.lineTaxAmountCol.name, computed.lineTax);
+  if (cols.lineTtcCol) push(cols.lineTtcCol.name, computed.lineTtc);
+
+  // Copy and validate any additional real non-system, non-computed columns supplied on line.raw
+  for (const col of linesTable.columns) {
+    if (used.has(col.name) || ERP_SYSTEM_COLUMNS.has(col.name) || SERVER_COMPUTED_TOTAL_COLUMNS.has(col.name)) continue;
+    if (!Object.prototype.hasOwnProperty.call(line.raw, col.name)) continue;
+    const coerced = coerceColumnValue(col, line.raw[col.name]);
+    if (!coerced.ok) {
+      return { ok: false, error: `Ligne ${lineIndex + 1} : ${coerced.error}` };
+    }
+    push(col.name, coerced.value);
+  }
+
+  return {
+    ok: true,
+    spec: {
+      cols: colNames,
+      values,
+      documentIdCol: cols.documentIdCol.name,
+    },
+  };
 }
 
 function buildLineInsertQuery(
@@ -713,70 +776,101 @@ export async function createErpDocument(
 
     const idCol = table.columnMap.get('id')!;
     const generated = generateIdForColumn(idCol, documentType.slice(0, 3).toUpperCase());
-    const docId = generated.auto ? `DOC-${Date.now()}-${Math.floor(Math.random() * 1000)}` : generated.value;
+    const currencyDisplay = currencyCol ? normalizeCurrencyCode(headerValues.get(currencyCol.name)) : 'Sans devise';
 
-    const insertCols: string[] = [];
-    const insertPlaceholders: string[] = [];
-    const insertParams: unknown[] = [];
+    const headerRawCols: string[] = [];
+    const headerParams: unknown[] = [];
     const pushHeader = (colName: string, value: unknown) => {
-      insertCols.push(quoteIdent(colName));
-      insertParams.push(value);
-      insertPlaceholders.push(`$${insertParams.length}`);
+      headerRawCols.push(colName);
+      headerParams.push(value);
     };
     if (!generated.auto) {
-      pushHeader('id', docId);
+      pushHeader('id', generated.value);
     }
     pushHeader('company_id', claims.companyId);
     for (const [k, v] of headerValues.entries()) {
       pushHeader(k, v);
     }
 
-    const queries: ErpQuerySpec[] = [
-      {
-        text: `INSERT INTO "erp".${quoteIdent(table.name)} (${insertCols.join(', ')}) VALUES (${insertPlaceholders.join(', ')}) RETURNING *`,
-        params: insertParams,
-      },
-    ];
-
-    if (generated.auto && parsedLines.lines.length > 0) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'AUTO_ID_WITH_LINES_UNSUPPORTED',
-        error: 'Créez d’abord le document sans ligne puis ajoutez les lignes sur cet identifiant.',
-      };
+    // Validate all lines (including extra real columns on erp.lignes) before hitting the DB
+    const lineSpecs: AtomicLineInsertSpec[] = [];
+    for (let idx = 0; idx < parsedLines.lines.length; idx += 1) {
+      const built = buildDocumentLineSpec(linesTable, linesCols, claims.companyId, documentType, parsedLines.lines[idx], idx);
+      if (!built.ok) {
+        return { ok: false, status: 400, code: 'INVALID_LINES', error: built.error };
+      }
+      lineSpecs.push(built.spec);
     }
 
-    for (const line of parsedLines.lines) {
-      queries.push(buildLineInsertQuery(linesTable, linesCols, claims.companyId, documentType, docId, line));
-    }
+    let createdHeader: Record<string, unknown> | undefined;
+    let createdLines: Array<Record<string, unknown>> = [];
 
-    const currencyDisplay = currencyCol ? normalizeCurrencyCode(headerValues.get(currencyCol.name)) : 'Sans devise';
-    queries.push(
-      buildAuditInsertQuery(
+    if (generated.auto) {
+      // Single atomic writable CTE: Neon generates doc.id (identity/default) and every line + audit references doc.id
+      const cteSpec = buildAtomicDocWithLinesCte({
+        headerTable: table,
+        headerCols: headerRawCols,
+        headerParams,
+        linesTable,
+        lines: lineSpecs,
         auditTable,
         claims,
         resource,
-        table.name,
-        'create',
-        generated.auto ? null : docId,
-        `Création ${resource.labelFr} (${docId}) — Total TTC : ${computed.totalTtc} ${currencyDisplay} (${computed.lineCount} ligne(s))`,
-        {
+        auditSummary: `Création ${resource.labelFr} — Total TTC : ${computed.totalTtc} ${currencyDisplay} (${computed.lineCount} ligne(s))`,
+        auditDetails: {
           currency: currencyDisplay,
           subtotalHt: computed.subtotalHt,
           taxAmount: computed.taxAmount,
           totalTtc: computed.totalTtc,
           lineCount: computed.lineCount,
-        }
-      )
-    );
+        },
+      });
+      const cteRows = await conn.adapter.query(cteSpec.text, cteSpec.params);
+      const parsedCte = parseAtomicDocWithLinesRow(cteRows[0]);
+      if (!parsedCte.doc) {
+        return { ok: false, status: 500, code: 'CREATE_FAILED', error: 'Création non confirmée par la base de données.' };
+      }
+      createdHeader = parsedCte.doc;
+      createdLines = parsedCte.lines.map((row) => stripCompanyId(row));
+    } else {
+      const docId = generated.value;
+      const insertCols = headerRawCols.map((c) => quoteIdent(c));
+      const insertPlaceholders = headerRawCols.map((_, idx) => `$${idx + 1}`);
+      const queries: ErpQuerySpec[] = [
+        {
+          text: `INSERT INTO "erp".${quoteIdent(table.name)} (${insertCols.join(', ')}) VALUES (${insertPlaceholders.join(', ')}) RETURNING *`,
+          params: headerParams,
+        },
+      ];
+      for (const line of parsedLines.lines) {
+        queries.push(buildLineInsertQuery(linesTable, linesCols, claims.companyId, documentType, docId, line));
+      }
+      queries.push(
+        buildAuditInsertQuery(
+          auditTable,
+          claims,
+          resource,
+          table.name,
+          'create',
+          docId,
+          `Création ${resource.labelFr} (${docId}) — Total TTC : ${computed.totalTtc} ${currencyDisplay} (${computed.lineCount} ligne(s))`,
+          {
+            currency: currencyDisplay,
+            subtotalHt: computed.subtotalHt,
+            taxAmount: computed.taxAmount,
+            totalTtc: computed.totalTtc,
+            lineCount: computed.lineCount,
+          }
+        )
+      );
 
-    const txResults = await conn.adapter.transaction(queries);
-    const createdHeader = txResults[0]?.[0];
-    if (!createdHeader) {
-      return { ok: false, status: 500, code: 'CREATE_FAILED', error: 'Création non confirmée par la base de données.' };
+      const txResults = await conn.adapter.transaction(queries);
+      createdHeader = txResults[0]?.[0];
+      if (!createdHeader) {
+        return { ok: false, status: 500, code: 'CREATE_FAILED', error: 'Création non confirmée par la base de données.' };
+      }
+      createdLines = parsedLines.lines.map((_, idx) => stripCompanyId(txResults[1 + idx]?.[0] || {}));
     }
-    const createdLines = parsedLines.lines.map((_, idx) => stripCompanyId(txResults[1 + idx]?.[0] || {}));
 
     return {
       ok: true,

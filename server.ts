@@ -88,6 +88,7 @@ import {
   markNotificationRead,
   updateMessage,
 } from './server/erpCollab.ts';
+import { getErpDashboard } from './server/erpDashboards.ts';
 
 function isManufacturingResource(resource: string): boolean {
   return resource === 'ordres_fabrication';
@@ -812,6 +813,16 @@ async function createApp() {
           return;
         }
         res.status(result.status).json({ ok: true, resource: 'membres', ...result.data });
+        return;
+      }
+      if (resource === 'dashboard') {
+        const dashType = typeof req.query.type === 'string' ? req.query.type : '';
+        const result = await getErpDashboard(session.claims, dashType);
+        if (!result.ok) {
+          res.status(result.status).json({ ok: false, error: result.error, code: result.code });
+          return;
+        }
+        res.status(result.status).json({ ok: true, ...result.data });
         return;
       }
       const result = isManufacturingResource(resource)

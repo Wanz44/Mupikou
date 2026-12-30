@@ -19,6 +19,19 @@ export interface NavSection {
 
 export const AURORA_NAV_SECTIONS: NavSection[] = [
   {
+    id: 'tableaux-de-bord',
+    title: 'TABLEAUX DE BORD',
+    items: [
+      { id: 'dash-analytics', label: 'Analytique', path: '/dashboard/analytics', icon: 'LayoutTemplate', requiredModule: 'analytics' },
+      { id: 'dash-crm', label: 'CRM', path: '/dashboard/crm', icon: 'TrendingUp', requiredModule: 'clients' },
+      { id: 'dash-project', label: 'Projet', path: '/dashboard/project', icon: 'FolderKanban', requiredModule: 'production' },
+      { id: 'dash-time', label: 'Temps', path: '/dashboard/time-tracker', icon: 'Clock', requiredModule: 'production' },
+      { id: 'dash-hrm', label: 'RH', path: '/dashboard/hrm', icon: 'Users', requiredModule: 'hr' },
+      { id: 'dash-hiring', label: 'Recrutement', path: '/dashboard/hiring', icon: 'UserPlus', requiredModule: 'hr' },
+      { id: 'dash-employee', label: 'Employé', path: '/dashboard/employee', icon: 'UserCheck', requiredModule: 'hr' },
+    ],
+  },
+  {
     id: 'stock',
     title: 'STOCK',
     items: [

@@ -21,6 +21,15 @@ import { NeonPublicationsPage } from './pages/apps/NeonPublicationsPage';
 import { NeonNotificationsPage } from './pages/apps/NeonNotificationsPage';
 import { NeonMembersPage } from './pages/apps/NeonMembersPage';
 import {
+  NeonAnalyticsDashboardPage,
+  NeonCrmDashboardPage,
+  NeonEmployeeDashboardPage,
+  NeonHiringDashboardPage,
+  NeonHrDashboardPage,
+  NeonProjectDashboardPage,
+  NeonTimeDashboardPage,
+} from './pages/apps/NeonDashboardsPage';
+import {
   NeonStockArticlesPage,
   NeonStockDashboardPage,
   NeonStockImportPage,
@@ -171,13 +180,13 @@ function AuroraRouteSwitch() {
         module="clients"
       />
     );
-  } else if (path === '/dashboard/project') content = <NeonProjectsSuitePage defaultTab="projets" />;
-  else if (path === '/dashboard/crm') content = <ComingSoonView title="Tableau de bord CRM" />;
-  else if (path === '/dashboard/analytics') content = <ComingSoonView title="Tableau de bord Analytics" />;
-  else if (path === '/dashboard/hrm') content = <NeonHrSuitePage defaultTab="employes" />;
-  else if (path === '/dashboard/time-tracker') content = <NeonProjectsSuitePage defaultTab="temps" />;
-  else if (path === '/dashboard/hiring') content = <NeonHrSuitePage defaultTab="offres_emploi" />;
-  else if (path === '/dashboard/employee') content = <NeonHrSuitePage defaultTab="employes" />;
+  } else if (path === '/dashboard/project') content = <NeonProjectDashboardPage />;
+  else if (path === '/dashboard/crm') content = <NeonCrmDashboardPage />;
+  else if (path === '/dashboard/analytics') content = <NeonAnalyticsDashboardPage />;
+  else if (path === '/dashboard/hrm') content = <NeonHrDashboardPage />;
+  else if (path === '/dashboard/time-tracker') content = <NeonTimeDashboardPage />;
+  else if (path === '/dashboard/hiring') content = <NeonHiringDashboardPage />;
+  else if (path === '/dashboard/employee') content = <NeonEmployeeDashboardPage />;
   else if (path === '/apps/production' || path.startsWith('/apps/production/')) {
     content = <NeonProductionPage />;
   } else if (path === '/apps/accounting' || path.startsWith('/apps/accounting/')) {

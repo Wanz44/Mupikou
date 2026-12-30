@@ -849,6 +849,46 @@ export function buildAuditInsertQuery(
   };
 }
 
+export function buildDocIdCastExpr(cteName: string, targetCol?: ErpColumnMeta | null): string {
+  const base = `${cteName}.${quoteIdent('id')}`;
+  if (!targetCol) return base;
+  const udt = targetCol.udtName.toLowerCase();
+  const dt = targetCol.dataType.toLowerCase();
+  if (isTextColumn(targetCol)) return `CAST(${base} AS text)`;
+  if (udt === 'uuid' || dt === 'uuid') return `CAST(${base} AS uuid)`;
+  if (udt === 'int8' || dt === 'bigint') return `CAST(${base} AS bigint)`;
+  if (udt === 'int4' || dt === 'integer') return `CAST(${base} AS integer)`;
+  if (udt === 'int2' || dt === 'smallint') return `CAST(${base} AS smallint)`;
+  if (udt === 'numeric' || dt === 'numeric' || dt === 'decimal') return `CAST(${base} AS numeric)`;
+  return base;
+}
+
+export function castPlaceholderForColumn(placeholder: string, col?: ErpColumnMeta | null): string {
+  if (!col) return placeholder;
+  const udt = col.udtName.toLowerCase();
+  const dt = col.dataType.toLowerCase();
+  if (udt === 'jsonb' || dt === 'jsonb') return `${placeholder}::jsonb`;
+  if (udt === 'json' || dt === 'json') return `${placeholder}::json`;
+  if (udt === 'uuid' || dt === 'uuid') return `${placeholder}::uuid`;
+  if (udt === 'date' || dt === 'date') return `${placeholder}::date`;
+  if (udt === 'timestamptz' || dt === 'timestamp with time zone') return `${placeholder}::timestamptz`;
+  if (udt === 'timestamp' || dt === 'timestamp without time zone') return `${placeholder}::timestamp`;
+  if (udt === 'bool' || dt === 'boolean') return `${placeholder}::boolean`;
+  if (udt === 'int8' || dt === 'bigint') return `${placeholder}::bigint`;
+  if (udt === 'int4' || dt === 'integer') return `${placeholder}::integer`;
+  if (udt === 'int2' || dt === 'smallint') return `${placeholder}::smallint`;
+  if (udt === 'numeric' || dt === 'numeric' || dt === 'decimal') return `${placeholder}::numeric`;
+  if (udt === 'float8' || dt === 'double precision') return `${placeholder}::double precision`;
+  if (udt === 'float4' || dt === 'real') return `${placeholder}::real`;
+  return placeholder;
+}
+
+export interface AtomicLineInsertSpec {
+  cols: string[];
+  values: unknown[];
+  documentIdCol: string;
+}
+
 function buildAuditInsertCteSpec(
   auditTable: ErpTableMeta,
   claims: SessionTokenPayload,
@@ -857,7 +897,8 @@ function buildAuditInsertCteSpec(
   action: 'create' | 'update' | 'delete',
   summary: string,
   detailsData: Record<string, unknown>,
-  baseParamOffset: number
+  baseParamOffset: number,
+  cteName = 'mutated'
 ): { sqlFragment: string; params: unknown[] } {
   const cols: string[] = [];
   const selectExprs: string[] = [];
@@ -865,7 +906,8 @@ function buildAuditInsertCteSpec(
   const pushParam = (colName: string, value: unknown) => {
     cols.push(quoteIdent(colName));
     params.push(value);
-    selectExprs.push(`$${baseParamOffset + params.length}`);
+    const colMeta = auditTable.columnMap.get(colName);
+    selectExprs.push(castPlaceholderForColumn(`$${baseParamOffset + params.length}`, colMeta));
   };
 
   const idCol = auditTable.columnMap.get('id');
@@ -924,7 +966,7 @@ function buildAuditInsertCteSpec(
   ]);
   if (recordIdCol) {
     cols.push(quoteIdent(recordIdCol.name));
-    selectExprs.push(`CAST(mutated."id" AS text)`);
+    selectExprs.push(buildDocIdCastExpr(cteName, recordIdCol));
   }
 
   const detailsCol = pickFirstExistingColumn(auditTable, [
@@ -971,9 +1013,103 @@ function buildAuditInsertCteSpec(
   }
 
   return {
-    sqlFragment: `INSERT INTO "erp".${quoteIdent(auditTable.name)} (${cols.join(', ')}) SELECT ${selectExprs.join(', ')} FROM mutated`,
+    sqlFragment: `INSERT INTO "erp".${quoteIdent(auditTable.name)} (${cols.join(', ')}) SELECT ${selectExprs.join(', ')} FROM ${cteName}`,
     params,
   };
+}
+
+/**
+ * Builds a single atomic PostgreSQL writable CTE inserting:
+ *   1. header row into "erp".<headerTable.name> (RETURNING *)
+ *   2. every line into "erp".<linesTable.name> referencing doc.id directly (RETURNING *)
+ *   3. audit log entry into "erp".<auditTable.name> referencing doc.id directly
+ *
+ * If ANY insert fails (constraint, type, NOT NULL, trigger), PostgreSQL rolls back the
+ * entire statement atomically so no orphan header or partial lines can exist.
+ */
+export function buildAtomicDocWithLinesCte(opts: {
+  headerTable: ErpTableMeta;
+  headerCols: string[];
+  headerParams: unknown[];
+  linesTable: ErpTableMeta;
+  lines: AtomicLineInsertSpec[];
+  auditTable: ErpTableMeta;
+  claims: SessionTokenPayload;
+  resource: ErpResourceDefinition;
+  auditSummary: string;
+  auditDetails: Record<string, unknown>;
+}): ErpQuerySpec {
+  const params: unknown[] = [...opts.headerParams];
+  const headerPlaceholders = opts.headerCols.map((_, idx) => `$${idx + 1}`);
+  const ctes: string[] = [
+    `doc AS (INSERT INTO "erp".${quoteIdent(opts.headerTable.name)} (${opts.headerCols.map((c) => quoteIdent(c)).join(', ')}) VALUES (${headerPlaceholders.join(', ')}) RETURNING *)`,
+  ];
+
+  const lineCteNames: string[] = [];
+  opts.lines.forEach((line, idx) => {
+    const cteName = `line_${idx}`;
+    lineCteNames.push(cteName);
+    const colList: string[] = [];
+    const exprList: string[] = [];
+    line.cols.forEach((colName, cIdx) => {
+      colList.push(quoteIdent(colName));
+      params.push(line.values[cIdx]);
+      const colMeta = opts.linesTable.columnMap.get(colName);
+      exprList.push(castPlaceholderForColumn(`$${params.length}`, colMeta));
+    });
+    const docIdColMeta = opts.linesTable.columnMap.get(line.documentIdCol);
+    colList.push(quoteIdent(line.documentIdCol));
+    exprList.push(buildDocIdCastExpr('doc', docIdColMeta));
+    ctes.push(
+      `${cteName} AS (INSERT INTO "erp".${quoteIdent(opts.linesTable.name)} (${colList.join(', ')}) SELECT ${exprList.join(', ')} FROM doc RETURNING *)`
+    );
+  });
+
+  const auditCte = buildAuditInsertCteSpec(
+    opts.auditTable,
+    opts.claims,
+    opts.resource,
+    opts.headerTable.name,
+    'create',
+    opts.auditSummary,
+    opts.auditDetails,
+    params.length,
+    'doc'
+  );
+  params.push(...auditCte.params);
+  ctes.push(`audited AS (${auditCte.sqlFragment})`);
+
+  const linesJsonExpr =
+    lineCteNames.length === 0
+      ? `'[]'::json`
+      : `json_build_array(${lineCteNames.map((name) => `(SELECT row_to_json(${name}.*) FROM ${name})`).join(', ')})`;
+
+  const text = `WITH ${ctes.join(', ')} SELECT row_to_json(doc.*) AS doc_row, ${linesJsonExpr} AS line_rows FROM doc`;
+  return { text, params };
+}
+
+export function parseAtomicDocWithLinesRow(
+  row: Record<string, unknown> | undefined
+): { doc: Record<string, unknown> | null; lines: Array<Record<string, unknown>> } {
+  if (!row) return { doc: null, lines: [] };
+  const rawDoc = row.doc_row;
+  const parsedDoc =
+    typeof rawDoc === 'string'
+      ? (JSON.parse(rawDoc) as Record<string, unknown>)
+      : rawDoc && typeof rawDoc === 'object' && !Array.isArray(rawDoc)
+      ? (rawDoc as Record<string, unknown>)
+      : null;
+
+  const rawLines = row.line_rows;
+  const parsedLinesRaw =
+    typeof rawLines === 'string'
+      ? JSON.parse(rawLines)
+      : rawLines;
+  const lines = Array.isArray(parsedLinesRaw)
+    ? parsedLinesRaw.filter((l): l is Record<string, unknown> => Boolean(l && typeof l === 'object' && !Array.isArray(l)))
+    : [];
+
+  return { doc: parsedDoc, lines };
 }
 
 export function serializeColumnsForClient(table: ErpTableMeta) {

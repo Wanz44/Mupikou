@@ -4,6 +4,7 @@ import { resolvePermissionsForUser } from './rolesStore.ts';
 import {
   ERP_RESOURCES,
   ERP_SYSTEM_COLUMNS,
+  buildAtomicDocWithLinesCte,
   buildAuditInsertQuery,
   checkErpPermission,
   coerceColumnValue,
@@ -14,11 +15,13 @@ import {
   isTextColumn,
   loadErpSchema,
   mapPgError,
+  parseAtomicDocWithLinesRow,
   pickFirstExistingColumn,
   quoteIdent,
   resolveTableForResource,
   serializeColumnsForClient,
   stripCompanyId,
+  type AtomicLineInsertSpec,
   type ErpColumnMeta,
   type ErpQuerySpec,
   type ErpResult,
@@ -170,6 +173,58 @@ function groupComponentQtyByUnit(
   return Array.from(map.entries())
     .map(([unit, totalQty]) => ({ unit, totalQty }))
     .sort((a, b) => a.unit.localeCompare(b.unit, 'fr'));
+}
+
+function buildFabricationLineSpec(
+  linesTable: ErpTableMeta,
+  cols: ManufacturingLineMapping,
+  companyId: string,
+  line: NormalizedComponentLine,
+  lineIndex: number
+): { ok: true; spec: AtomicLineInsertSpec } | { ok: false; error: string } {
+  const colNames: string[] = [];
+  const values: unknown[] = [];
+  const used = new Set<string>();
+
+  const push = (colName: string, value: unknown) => {
+    if (used.has(colName) || !linesTable.columnMap.has(colName)) return;
+    used.add(colName);
+    colNames.push(colName);
+    values.push(value);
+  };
+
+  const idCol = linesTable.columnMap.get('id');
+  if (idCol) {
+    const gen = generateIdForColumn(idCol, 'FAB');
+    if (!gen.auto) push('id', gen.value);
+  }
+  push('company_id', companyId);
+  push(cols.documentTypeCol.name, MANUFACTURING_DOCUMENT_TYPE);
+  used.add(cols.documentIdCol.name);
+  if (cols.refCol && line.reference !== undefined) push(cols.refCol.name, line.reference);
+  if (cols.descCol && line.designation !== undefined) push(cols.descCol.name, line.designation);
+  if (cols.unitCol && line.unite !== undefined) push(cols.unitCol.name, line.unite);
+  if (cols.qtyCol) push(cols.qtyCol.name, line.quantite);
+
+  // Copy and validate any additional real non-system columns present in erp.lignes
+  for (const col of linesTable.columns) {
+    if (used.has(col.name) || ERP_SYSTEM_COLUMNS.has(col.name)) continue;
+    if (!Object.prototype.hasOwnProperty.call(line.raw, col.name)) continue;
+    const coerced = coerceColumnValue(col, line.raw[col.name]);
+    if (!coerced.ok) {
+      return { ok: false, error: `Composant ligne ${lineIndex + 1} : ${coerced.error}` };
+    }
+    push(col.name, coerced.value);
+  }
+
+  return {
+    ok: true,
+    spec: {
+      cols: colNames,
+      values,
+      documentIdCol: cols.documentIdCol.name,
+    },
+  };
 }
 
 function buildFabricationLineInsertQuery(
@@ -416,56 +471,84 @@ export async function createManufacturingOrder(
 
     const idCol = table.columnMap.get('id')!;
     const generated = generateIdForColumn(idCol, 'OF');
-    if (generated.auto && parsedLines.lines.length > 0) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'AUTO_ID_WITH_LINES_UNSUPPORTED',
-        error: "Créez d'abord l'ordre sans composant puis ajoutez les composants sur cet identifiant.",
-      };
-    }
-    const ofId = generated.auto ? `OF-${Date.now()}` : generated.value;
 
-    const insertCols: string[] = [];
-    const insertPlaceholders: string[] = [];
-    const insertParams: unknown[] = [];
+    const headerRawCols: string[] = [];
+    const headerParams: unknown[] = [];
     const pushHeader = (colName: string, value: unknown) => {
-      insertCols.push(quoteIdent(colName));
-      insertParams.push(value);
-      insertPlaceholders.push(`$${insertParams.length}`);
+      headerRawCols.push(colName);
+      headerParams.push(value);
     };
-    if (!generated.auto) pushHeader('id', ofId);
+    if (!generated.auto) pushHeader('id', generated.value);
     pushHeader('company_id', claims.companyId);
     for (const [k, v] of headerValues.entries()) pushHeader(k, v);
 
-    const queries: ErpQuerySpec[] = [
-      {
-        text: `INSERT INTO "erp".${quoteIdent(table.name)} (${insertCols.join(', ')}) VALUES (${insertPlaceholders.join(', ')}) RETURNING *`,
-        params: insertParams,
-      },
-    ];
-    for (const line of parsedLines.lines) {
-      queries.push(buildFabricationLineInsertQuery(linesTable, linesCols, claims.companyId, ofId, line));
+    // Validate all component lines (including extra real columns on erp.lignes) before hitting the DB
+    const lineSpecs: AtomicLineInsertSpec[] = [];
+    for (let idx = 0; idx < parsedLines.lines.length; idx += 1) {
+      const built = buildFabricationLineSpec(linesTable, linesCols, claims.companyId, parsedLines.lines[idx], idx);
+      if (!built.ok) {
+        return { ok: false, status: 400, code: 'INVALID_LINES', error: built.error };
+      }
+      lineSpecs.push(built.spec);
     }
-    queries.push(
-      buildAuditInsertQuery(
+
+    let createdHeader: Record<string, unknown> | undefined;
+    let createdLines: Array<Record<string, unknown>> = [];
+
+    if (generated.auto) {
+      // Single atomic writable CTE: Neon generates doc.id (identity/default) and every component line + audit references doc.id
+      const cteSpec = buildAtomicDocWithLinesCte({
+        headerTable: table,
+        headerCols: headerRawCols,
+        headerParams,
+        linesTable,
+        lines: lineSpecs,
         auditTable,
         claims,
         resource,
-        table.name,
-        'create',
-        generated.auto ? null : ofId,
-        `Création ordre de fabrication (${ofId}) — ${parsedLines.lines.length} composant(s)`,
-        { componentCount: parsedLines.lines.length }
-      )
-    );
+        auditSummary: `Création ordre de fabrication — ${parsedLines.lines.length} composant(s)`,
+        auditDetails: { componentCount: parsedLines.lines.length },
+      });
+      const cteRows = await conn.adapter.query(cteSpec.text, cteSpec.params);
+      const parsedCte = parseAtomicDocWithLinesRow(cteRows[0]);
+      if (!parsedCte.doc) {
+        return { ok: false, status: 500, code: 'CREATE_FAILED', error: 'Création non confirmée par la base de données.' };
+      }
+      createdHeader = parsedCte.doc;
+      createdLines = parsedCte.lines.map((row) => stripCompanyId(row));
+    } else {
+      const ofId = generated.value;
+      const insertCols = headerRawCols.map((c) => quoteIdent(c));
+      const insertPlaceholders = headerRawCols.map((_, idx) => `$${idx + 1}`);
+      const queries: ErpQuerySpec[] = [
+        {
+          text: `INSERT INTO "erp".${quoteIdent(table.name)} (${insertCols.join(', ')}) VALUES (${insertPlaceholders.join(', ')}) RETURNING *`,
+          params: headerParams,
+        },
+      ];
+      for (const line of parsedLines.lines) {
+        queries.push(buildFabricationLineInsertQuery(linesTable, linesCols, claims.companyId, ofId, line));
+      }
+      queries.push(
+        buildAuditInsertQuery(
+          auditTable,
+          claims,
+          resource,
+          table.name,
+          'create',
+          ofId,
+          `Création ordre de fabrication (${ofId}) — ${parsedLines.lines.length} composant(s)`,
+          { componentCount: parsedLines.lines.length }
+        )
+      );
 
-    const txResults = await conn.adapter.transaction(queries);
-    const createdHeader = txResults[0]?.[0];
-    if (!createdHeader) {
-      return { ok: false, status: 500, code: 'CREATE_FAILED', error: 'Création non confirmée par la base de données.' };
+      const txResults = await conn.adapter.transaction(queries);
+      createdHeader = txResults[0]?.[0];
+      if (!createdHeader) {
+        return { ok: false, status: 500, code: 'CREATE_FAILED', error: 'Création non confirmée par la base de données.' };
+      }
+      createdLines = parsedLines.lines.map((_, idx) => stripCompanyId(txResults[1 + idx]?.[0] || {}));
     }
-    const createdLines = parsedLines.lines.map((_, idx) => stripCompanyId(txResults[1 + idx]?.[0] || {}));
 
     return {
       ok: true,
