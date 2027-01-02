@@ -248,6 +248,8 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
     notifications,
     markAllNotificationsRead,
     showToast,
+    showDialog,
+    requestConfirm,
     tr,
     authUser,
     isAuthenticated,
@@ -788,42 +790,60 @@ export function AuroraShell({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   disabled={loggingOut}
-                  onClick={async () => {
+                  onClick={() => {
                     if (loggingOut) return;
+                    setProfileOpen(false);
                     if (!isAuthenticated) {
-                      setProfileOpen(false);
                       navigate('/authentication/default/jwt/login');
                       return;
                     }
-                    setLoggingOut(true);
-                    try {
-                      const res = await logoutCompany();
-                      if (res.ok) {
-                        setProfileOpen(false);
-                        showToast(
-                          tr(
-                            'Signed out successfully.',
-                            'Déconnexion réussie',
-                            'Sesión cerrada correctamente.',
-                            'Erfolgreich abgemeldet.'
-                          ),
-                          'success'
-                        );
-                      } else {
-                        showToast(
-                          res.error ||
-                            tr(
-                              'Unable to close your session on the server. Please try again.',
-                              'Impossible de fermer la session côté serveur. Veuillez réessayer.',
-                              'No se pudo cerrar la sesión en el servidor.',
-                              'Sitzung konnte auf dem Server nicht beendet werden.'
-                            ),
-                          'error'
-                        );
-                      }
-                    } finally {
-                      setLoggingOut(false);
-                    }
+                    requestConfirm({
+                      title: tr('Sign out?', 'Confirmer la déconnexion', '¿Cerrar sesión?', 'Abmelden?'),
+                      message: tr(
+                        'Do you want to close your current session?',
+                        'Voulez-vous vraiment fermer votre session ?',
+                        '¿Deseas cerrar tu sesión actual?',
+                        'Möchten Sie Ihre aktuelle Sitzung beenden?'
+                      ),
+                      confirmLabel: tr('Confirm', 'Confirmer', 'Confirmar', 'Bestätigen'),
+                      cancelLabel: tr('Cancel', 'Annuler', 'Cancelar', 'Abbrechen'),
+                      tone: 'danger',
+                      icon: 'logout',
+                      onConfirm: async () => {
+                        setLoggingOut(true);
+                        try {
+                          const res = await logoutCompany();
+                          if (res.ok) {
+                            showDialog({
+                              id: 'logout-success',
+                              tone: 'success',
+                              title: tr('Success', 'Succès', 'Éxito', 'Erfolg'),
+                              message: tr(
+                                'Signed out successfully.',
+                                'Déconnexion réussie',
+                                'Sesión cerrada correctamente.',
+                                'Erfolgreich abgemeldet.'
+                              ),
+                            });
+                          } else {
+                            showDialog({
+                              tone: 'error',
+                              title: tr('Error', 'Erreur', 'Error', 'Fehler'),
+                              message:
+                                res.error ||
+                                tr(
+                                  'Unable to close your session on the server. Please try again.',
+                                  'Impossible de fermer la session côté serveur. Veuillez réessayer.',
+                                  'No se pudo cerrar la sesión en el servidor.',
+                                  'Sitzung konnte auf dem Server nicht beendet werden.'
+                                ),
+                            });
+                          }
+                        } finally {
+                          setLoggingOut(false);
+                        }
+                      },
+                    });
                   }}
                   className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20 disabled:opacity-50"
                 >

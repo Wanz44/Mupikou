@@ -126,7 +126,7 @@ export function NeonErpResourcePage({
   readOnly = false,
   embedded = false,
 }: NeonErpResourcePageProps) {
-  const { getAuthToken, can, showToast, tr } = useAurora();
+  const { getAuthToken, can, showToast, requestConfirm, tr } = useAurora();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -147,8 +147,6 @@ export function NeonErpResourcePage({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const [deleteTarget, setDeleteTarget] = useState<Record<string, unknown> | null>(null);
-  const [deleting, setDeleting] = useState(false);
 
   const effectiveReadOnly = readOnly || serverReadOnly;
   const canCreate = !effectiveReadOnly && can('create', module);
@@ -244,7 +242,9 @@ export function NeonErpResourcePage({
       const str = typeof raw === 'string' ? raw.trim() : '';
       if (!str) {
         if (modalMode === 'create' && !col.isNullable && !col.hasDefault && !col.isIdentity) {
-          setFormError(`Le champ « ${formatColumnLabel(col.name)} » est obligatoire.`);
+          const msg = `Le champ « ${formatColumnLabel(col.name)} » est obligatoire.`;
+          setFormError(msg);
+          showToast(msg, 'error');
           return;
         }
         payload[col.name] = null;
@@ -253,7 +253,9 @@ export function NeonErpResourcePage({
       if (isNumericType(col.dataType)) {
         const num = Number(str.replace(',', '.'));
         if (!Number.isFinite(num)) {
-          setFormError(`Le champ « ${formatColumnLabel(col.name)} » doit être un nombre valide.`);
+          const msg = `Le champ « ${formatColumnLabel(col.name)} » doit être un nombre valide.`;
+          setFormError(msg);
+          showToast(msg, 'error');
           return;
         }
         payload[col.name] = num;
@@ -261,7 +263,9 @@ export function NeonErpResourcePage({
         try {
           payload[col.name] = JSON.parse(str);
         } catch {
-          setFormError(`Le champ « ${formatColumnLabel(col.name)} » doit contenir du JSON valide.`);
+          const msg = `Le champ « ${formatColumnLabel(col.name)} » doit contenir du JSON valide.`;
+          setFormError(msg);
+          showToast(msg, 'error');
           return;
         }
       } else {
@@ -307,29 +311,30 @@ export function NeonErpResourcePage({
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget || deleteTarget.id === undefined || deleting) return;
-    setDeleting(true);
-    try {
-      const res = await deleteErpItem(
-        resource,
-        deleteTarget.id as string | number,
-        getAuthToken()
-      );
-      if (!res.ok) {
-        showToast(res.error, 'error');
-        return;
-      }
-      showToast(
-        tr('Record deleted successfully.', `Enregistrement supprimé de ${title}.`),
-        'success'
-      );
-      setDeleteTarget(null);
-      const nextPage = items.length === 1 && page > 1 ? page - 1 : page;
-      await loadData(nextPage, activeSearch);
-    } finally {
-      setDeleting(false);
-    }
+  const handleRequestDelete = (row: Record<string, unknown>) => {
+    if (row.id === undefined) return;
+    const rowId = row.id as string | number;
+    requestConfirm({
+      title: 'Confirmer la suppression',
+      message: `Voulez-vous vraiment supprimer cet enregistrement (${String(rowId)}) ? Cette action est enregistrée dans le journal d’audit.`,
+      confirmLabel: 'Confirmer',
+      cancelLabel: 'Annuler',
+      tone: 'danger',
+      icon: 'trash',
+      onConfirm: async () => {
+        const res = await deleteErpItem(resource, rowId, getAuthToken());
+        if (!res.ok) {
+          showToast(res.error, 'error');
+          return;
+        }
+        showToast(
+          tr('Record deleted successfully.', `Enregistrement supprimé de ${title}.`),
+          'success'
+        );
+        const nextPage = items.length === 1 && page > 1 ? page - 1 : page;
+        await loadData(nextPage, activeSearch);
+      },
+    });
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -546,7 +551,7 @@ export function NeonErpResourcePage({
                           {canDelete && (
                             <button
                               type="button"
-                              onClick={() => setDeleteTarget(row)}
+                              onClick={() => handleRequestDelete(row)}
                               aria-label={tr('Delete', 'Supprimer')}
                               className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20"
                             >
@@ -735,51 +740,6 @@ export function NeonErpResourcePage({
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
-      {deleteTarget && (
-        <div
-          className="fixed inset-0 z-[85] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-          onClick={() => !deleting && setDeleteTarget(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="erp-delete-title"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-5 shadow-2xl space-y-4"
-          >
-            <div className="flex items-center gap-2.5 text-rose-600 dark:text-rose-400">
-              <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h2 id="erp-delete-title" className="text-sm font-bold text-slate-900 dark:text-white">
-                Confirmer la suppression
-              </h2>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Voulez-vous vraiment supprimer cet enregistrement ({String(deleteTarget.id ?? '')}) ?
-              Cette action est enregistrée dans le journal d&apos;audit.
-            </p>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                disabled={deleting}
-                className="px-4 py-2 rounded-xl border border-[var(--aurora-border)] text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-50"
-              >
-                Annuler
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmDelete()}
-                disabled={deleting}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
-              >
-                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {deleting ? 'Suppression...' : 'Supprimer'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

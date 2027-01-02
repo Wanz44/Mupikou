@@ -63,6 +63,16 @@ import {
   type ToastItem,
   type ToastType,
 } from '../utils/toast';
+import {
+  createAlertDialog,
+  createConfirmDialog,
+  dequeueDialog,
+  enqueueDialog,
+  shouldShowAlertDialogForToast,
+  type CreateAlertDialogInput,
+  type CreateConfirmDialogInput,
+  type DialogItem,
+} from '../utils/dialog';
 
 export type NavMenuType = 'combo' | 'sidenav' | 'topnav';
 export type SidenavShape = 'default' | 'slim' | 'stacked';
@@ -235,6 +245,11 @@ interface AuroraContextValue {
   toasts: ToastItem[];
   showToast: (msg: string, type?: ToastType, options?: ShowToastOptions) => string;
   dismissToast: (id?: string) => void;
+  activeDialog: DialogItem | null;
+  showDialog: (input: Omit<CreateAlertDialogInput, 'lang'>) => string;
+  requestConfirm: (input: Omit<CreateConfirmDialogInput, 'lang'>) => string;
+  closeDialog: (id?: string) => void;
+  confirmActiveDialog: (id?: string) => Promise<void>;
   tr: (en: string, fr: string, es?: string, de?: string) => string;
   syncState: {
     isOnline: boolean;
@@ -404,6 +419,10 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerSeconds, setTimerSeconds] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [dialogQueue, setDialogQueue] = useState<DialogItem[]>([]);
+  const dialogQueueRef = React.useRef<DialogItem[]>([]);
+  dialogQueueRef.current = dialogQueue;
+  const activeDialog = dialogQueue[0] ?? null;
   const toastTimersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const toastMessage = toasts.length > 0 ? toasts[toasts.length - 1].message : null;
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -492,11 +511,63 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const showDialog = useCallback(
+    (input: Omit<CreateAlertDialogInput, 'lang'>): string => {
+      const item = createAlertDialog({ ...input, lang: settings.language });
+      setDialogQueue((prev) => enqueueDialog(prev, item));
+      return item.id;
+    },
+    [settings.language]
+  );
+
+  const requestConfirm = useCallback(
+    (input: Omit<CreateConfirmDialogInput, 'lang'>): string => {
+      const item = createConfirmDialog({ ...input, lang: settings.language });
+      setDialogQueue((prev) => enqueueDialog(prev, item));
+      return item.id;
+    },
+    [settings.language]
+  );
+
+  const closeDialog = useCallback((id?: string) => {
+    const target = id
+      ? dialogQueueRef.current.find((d) => d.id === id)
+      : dialogQueueRef.current[0];
+    setDialogQueue((prev) => dequeueDialog(prev, id));
+    if (target?.kind === 'confirm') {
+      target.onCancel?.();
+    } else if (target?.kind === 'alert') {
+      target.onClose?.();
+    }
+  }, []);
+
+  const confirmActiveDialog = useCallback(async (id?: string) => {
+    const target = id
+      ? dialogQueueRef.current.find((d) => d.id === id)
+      : dialogQueueRef.current[0];
+    if (!target || target.kind !== 'confirm') return;
+    try {
+      await target.onConfirm();
+    } finally {
+      setDialogQueue((prev) => dequeueDialog(prev, target.id));
+    }
+  }, []);
+
   const showToast = useCallback(
     (msg: string, type: ToastType = 'success', options?: ShowToastOptions): string => {
+      if (shouldShowAlertDialogForToast(type)) {
+        if (options?.id) {
+          dismissToast(options.id);
+        }
+        return showDialog({
+          id: options?.id,
+          tone: type,
+          message: msg,
+        });
+      }
+
       const id = options?.id || `toast-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
-      const sanitizedMsg =
-        type === 'error' ? formatUserErrorMessage(msg, settings.language) : msg;
+      const sanitizedMsg = msg;
       const durationMs =
         options && 'durationMs' in options
           ? options.durationMs ?? null
@@ -529,7 +600,7 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
 
       return id;
     },
-    [settings.language]
+    [dismissToast, showDialog]
   );
 
   useEffect(() => {
@@ -2263,6 +2334,11 @@ export function AuroraProvider({ children }: { children: React.ReactNode }) {
         toasts,
         showToast,
         dismissToast,
+        activeDialog,
+        showDialog,
+        requestConfirm,
+        closeDialog,
+        confirmActiveDialog,
         tr,
         syncState,
         syncNow,

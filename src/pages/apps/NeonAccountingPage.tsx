@@ -100,7 +100,7 @@ function computeDraftBalances(drafts: PieceLineDraft[]): CurrencyBalanceSummary[
 }
 
 export function NeonAccountingPage() {
-  const { getAuthToken, can, showToast } = useAurora();
+  const { getAuthToken, can, showToast, requestConfirm } = useAurora();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -124,9 +124,6 @@ export function NeonAccountingPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Delete piece modal
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string | number; pieceRef?: string } | null>(null);
-  const [deleting, setDeleting] = useState(false);
 
   const canCreate = can('create', 'accounting');
   const canDelete = can('update', 'accounting');
@@ -181,17 +178,23 @@ export function NeonAccountingPage() {
       const d = lineDrafts[i];
       const cur = d.devise.trim().toUpperCase();
       if (!cur) {
-        setFormError(`Ligne ${i + 1} : la devise est obligatoire.`);
+        const msg = `Ligne ${i + 1} : la devise est obligatoire.`;
+        setFormError(msg);
+        showToast(msg, 'error');
         return;
       }
       const debit = Number((d.debit || '0').replace(',', '.'));
       const credit = Number((d.credit || '0').replace(',', '.'));
       if (!Number.isFinite(debit) || debit < 0 || !Number.isFinite(credit) || credit < 0) {
-        setFormError(`Ligne ${i + 1} : débit et crédit doivent être des montants positifs ou nuls.`);
+        const msg = `Ligne ${i + 1} : débit et crédit doivent être des montants positifs ou nuls.`;
+        setFormError(msg);
+        showToast(msg, 'error');
         return;
       }
       if (debit === 0 && credit === 0) {
-        setFormError(`Ligne ${i + 1} : saisissez un montant débit ou crédit strictement positif.`);
+        const msg = `Ligne ${i + 1} : saisissez un montant débit ou crédit strictement positif.`;
+        setFormError(msg);
+        showToast(msg, 'error');
         return;
       }
       parsedLines.push({
@@ -233,24 +236,24 @@ export function NeonAccountingPage() {
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget || deleting) return;
-    setDeleting(true);
-    try {
-      const res = await deleteAccountingPieceItem(deleteTarget.id, deleteTarget.pieceRef, getAuthToken());
-      if (!res.ok) {
-        showToast(res.error, 'error');
-        return;
-      }
-      showToast(
-        `Pièce supprimée (${res.data.deletedCount} ligne(s)).`,
-        'success'
-      );
-      setDeleteTarget(null);
-      await loadData(page, activeSearch);
-    } finally {
-      setDeleting(false);
-    }
+  const handleRequestDelete = (target: { id: string | number; pieceRef?: string }) => {
+    requestConfirm({
+      title: 'Supprimer la pièce comptable',
+      message: `Toutes les lignes de la pièce (${target.pieceRef || String(target.id)}) seront supprimées ensemble pour préserver l’équilibre du journal.`,
+      confirmLabel: 'Confirmer',
+      cancelLabel: 'Annuler',
+      tone: 'danger',
+      icon: 'trash',
+      onConfirm: async () => {
+        const res = await deleteAccountingPieceItem(target.id, target.pieceRef, getAuthToken());
+        if (!res.ok) {
+          showToast(res.error, 'error');
+          return;
+        }
+        showToast(`Pièce supprimée (${res.data.deletedCount} ligne(s)).`, 'success');
+        await loadData(page, activeSearch);
+      },
+    });
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -447,7 +450,7 @@ export function NeonAccountingPage() {
                           <button
                             type="button"
                             onClick={() =>
-                              setDeleteTarget({
+                              handleRequestDelete({
                                 id: (row.id ?? '') as string | number,
                                 pieceRef: rowPieceRef || undefined,
                               })
@@ -692,40 +695,6 @@ export function NeonAccountingPage() {
         </div>
       )}
 
-      {/* Delete Piece Confirmation Modal */}
-      {deleteTarget && (
-        <div
-          className="fixed inset-0 z-[85] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-          onClick={() => !deleting && setDeleteTarget(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="erp-acc-delete-title"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-5 shadow-2xl space-y-4"
-          >
-            <div className="flex items-center gap-2.5 text-rose-600 dark:text-rose-400">
-              <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h2 id="erp-acc-delete-title" className="text-sm font-bold text-slate-900 dark:text-white">
-                Supprimer la pièce comptable
-              </h2>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Toutes les lignes de la pièce ({deleteTarget.pieceRef || String(deleteTarget.id)}) seront supprimées ensemble pour préserver l&apos;équilibre du journal.
-            </p>
-            <div className="flex items-center justify-end gap-2">
-              <button type="button" onClick={() => setDeleteTarget(null)} disabled={deleting} className="px-4 py-2 rounded-xl border border-[var(--aurora-border)] text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-50">
-                Annuler
-              </button>
-              <button type="button" onClick={() => void handleConfirmDelete()} disabled={deleting} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50">
-                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                {deleting ? 'Suppression...' : 'Supprimer'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -51,7 +51,7 @@ function parseMemberIds(raw: unknown): string[] {
 }
 
 export function NeonChatPage() {
-  const { authUser, getAuthToken, showToast } = useAurora();
+  const { authUser, getAuthToken, showToast, requestConfirm } = useAurora();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -79,8 +79,6 @@ export function NeonChatPage() {
   const [editContent, setEditContent] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
-  const [deleteTarget, setDeleteTarget] = useState<Record<string, unknown> | null>(null);
-  const [deleting, setDeleting] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -233,21 +231,26 @@ export function NeonChatPage() {
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget || deleteTarget.id === undefined || deleting) return;
-    setDeleting(true);
-    try {
-      const res = await deleteMessageItem(deleteTarget.id as string | number, getAuthToken());
-      if (!res.ok) {
-        showToast(res.error, 'error');
-        return;
-      }
-      showToast('Message supprimé.', 'success');
-      setDeleteTarget(null);
-      await loadAll();
-    } finally {
-      setDeleting(false);
-    }
+  const handleRequestDelete = (row: Record<string, unknown>) => {
+    if (row.id === undefined) return;
+    const rowId = row.id as string | number;
+    requestConfirm({
+      title: 'Supprimer ce message ?',
+      message: 'Cette action est définitive et sera tracée dans le journal d’audit.',
+      confirmLabel: 'Confirmer',
+      cancelLabel: 'Annuler',
+      tone: 'danger',
+      icon: 'trash',
+      onConfirm: async () => {
+        const res = await deleteMessageItem(rowId, getAuthToken());
+        if (!res.ok) {
+          showToast(res.error, 'error');
+          return;
+        }
+        showToast('Message supprimé.', 'success');
+        await loadAll();
+      },
+    });
   };
 
   return (
@@ -519,7 +522,7 @@ export function NeonChatPage() {
                             )}
                             <button
                               type="button"
-                              onClick={() => setDeleteTarget(row)}
+                              onClick={() => handleRequestDelete(row)}
                               aria-label="Supprimer"
                               className="p-1 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20"
                             >
@@ -600,49 +603,6 @@ export function NeonChatPage() {
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
-      {deleteTarget && (
-        <div
-          className="fixed inset-0 z-[85] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4"
-          onClick={() => !deleting && setDeleteTarget(null)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-5 shadow-2xl space-y-4"
-          >
-            <div className="flex items-center gap-2.5 text-rose-600 dark:text-rose-400">
-              <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Supprimer ce message ?
-              </h2>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Cette action est définitive et sera tracée dans le journal d&apos;audit.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                disabled={deleting}
-                className="px-4 py-2 rounded-xl border border-[var(--aurora-border)] text-xs font-semibold"
-              >
-                Annuler
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmDelete()}
-                disabled={deleting}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
-              >
-                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Supprimer
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

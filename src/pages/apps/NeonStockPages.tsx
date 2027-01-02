@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import { useAurora } from '../../context/AuroraContext';
 import { Can } from '../../components/auth/Can';
-import { ConfirmDialog } from '../../components/shell/ConfirmDialog';
 import { formatStockMovementSuccessMessage } from '../../utils/toast';
 import {
   fetchStockArticles,
@@ -2035,7 +2034,7 @@ type ImportMode = 'excel' | 'csv';
 type ExcelPreviewTab = 'issues' | 'articles' | 'entrees' | 'sorties';
 
 export function NeonStockImportPage() {
-  const { getAuthToken, logoutCompany, showToast, navigate } = useAurora();
+  const { getAuthToken, logoutCompany, showToast, showDialog, requestConfirm, navigate } = useAurora();
   const [mode, setMode] = useState<ImportMode>('excel');
 
   // Excel (GESTION.xlsm) state
@@ -2046,7 +2045,6 @@ export function NeonStockImportPage() {
   const [excelImporting, setExcelImporting] = useState(false);
   const [excelError, setExcelError] = useState<string | null>(null);
   const [excelResult, setExcelResult] = useState<WorkbookImportResult | null>(null);
-  const [confirmExcelOpen, setConfirmExcelOpen] = useState(false);
 
   // CSV fallback mode state
   const [rawText, setRawText] = useState(
@@ -2054,7 +2052,6 @@ export function NeonStockImportPage() {
   );
   const [csvImporting, setCsvImporting] = useState(false);
   const [csvError, setCsvError] = useState<string | null>(null);
-  const [confirmCsvOpen, setConfirmCsvOpen] = useState(false);
   const [csvResult, setCsvResult] = useState<{ importedCount: number; errors: Array<{ row: number; error: string }> } | null>(
     null
   );
@@ -2101,19 +2098,32 @@ export function NeonStockImportPage() {
     const totalValid =
       workbookData.articles.length + workbookData.entrees.length + workbookData.sorties.length;
     if (totalValid === 0) {
-      setExcelError('Aucune ligne valide à importer.');
-      showToast('Aucune ligne valide à importer.', 'warning');
+      const msg = 'Aucune ligne valide à importer.';
+      setExcelError(msg);
+      showDialog({ tone: 'error', title: 'Erreur', message: msg });
       return;
     }
     if (workbookData.errorCount > 0 && !allowImportWithErrors) {
-      setExcelError(
-        'Corrigez les erreurs dans votre fichier ou cochez la confirmation pour importer uniquement les lignes valides.'
-      );
-      showToast('Veuillez d’abord confirmer l’import malgré les erreurs détectées.', 'warning');
+      const msg =
+        'Corrigez les erreurs dans votre fichier ou cochez la confirmation pour importer uniquement les lignes valides.';
+      setExcelError(msg);
+      showDialog({ tone: 'error', title: 'Erreur', message: msg });
       setPreviewTab('issues');
       return;
     }
-    setConfirmExcelOpen(true);
+    const errNote =
+      workbookData.errorCount > 0
+        ? ` ${workbookData.errorCount} ligne(s) en erreur seront exclues.`
+        : '';
+    requestConfirm({
+      title: 'Confirmer l’import Excel',
+      message: `Importer ${workbookData.articles.length} article(s), ${workbookData.entrees.length} entrée(s) et ${workbookData.sorties.length} sortie(s) dans votre base Neon ?${errNote}`,
+      confirmLabel: 'Confirmer',
+      cancelLabel: 'Annuler',
+      tone: workbookData.errorCount > 0 ? 'warning' : 'primary',
+      icon: 'upload',
+      onConfirm: executeExcelImport,
+    });
   };
 
   const executeExcelImport = async () => {
@@ -2157,7 +2167,6 @@ export function NeonStockImportPage() {
     );
 
     setExcelImporting(false);
-    setConfirmExcelOpen(false);
     if (!res.ok) {
       setExcelError(res.error.message);
       showToast(res.error.message, 'error', { id: toastId });
@@ -2174,7 +2183,7 @@ export function NeonStockImportPage() {
     const errorCount = workbookData.errorCount;
     showToast(
       `Import terminé : ${totalImported} importé(s), ${totalSkipped} ignoré(s), ${errorCount} erreur(s).`,
-      errorCount > 0 ? 'warning' : 'success',
+      'success',
       { id: toastId }
     );
   };
@@ -2199,10 +2208,18 @@ export function NeonStockImportPage() {
     if (csvParsed.rows.length === 0) {
       const msg = 'Aucune ligne valide détectée. Vérifiez les colonnes reference et designation.';
       setCsvError(msg);
-      showToast(msg, 'warning');
+      showDialog({ tone: 'error', title: 'Erreur', message: msg });
       return;
     }
-    setConfirmCsvOpen(true);
+    requestConfirm({
+      title: 'Confirmer l’import CSV',
+      message: `Voulez-vous importer ${csvParsed.rows.length} article(s) dans votre catalogue Neon ? Les références existantes seront mises à jour.`,
+      confirmLabel: 'Confirmer',
+      cancelLabel: 'Annuler',
+      tone: 'primary',
+      icon: 'upload',
+      onConfirm: executeCsvImport,
+    });
   };
 
   const executeCsvImport = async () => {
@@ -2212,7 +2229,6 @@ export function NeonStockImportPage() {
     const toastId = showToast('Import CSV en cours...', 'loading');
     const res = await postStockImport(getAuthToken(), csvParsed.rows, logoutCompany);
     setCsvImporting(false);
-    setConfirmCsvOpen(false);
     if (!res.ok) {
       setCsvError(res.error.message);
       showToast(res.error.message, 'error', { id: toastId });
@@ -2222,7 +2238,7 @@ export function NeonStockImportPage() {
     const errCount = res.data.errors.length;
     showToast(
       `Import CSV terminé : ${res.data.importedCount} importé(s), ${errCount} erreur(s).`,
-      errCount > 0 ? 'warning' : 'success',
+      'success',
       { id: toastId }
     );
   };
@@ -2758,51 +2774,6 @@ export function NeonStockImportPage() {
           )}
         </Can>
 
-        <ConfirmDialog
-          open={Boolean(workbookData && confirmExcelOpen)}
-          title="Confirmer l’import Excel"
-          description={
-            workbookData ? (
-              <div className="space-y-1.5">
-                <p>
-                  Vous êtes sur le point d’importer dans votre base de données :
-                </p>
-                <ul className="list-disc pl-5 space-y-0.5 font-medium text-slate-800 dark:text-slate-100">
-                  <li>{workbookData.articles.length} article(s)</li>
-                  <li>{workbookData.entrees.length} entrée(s) de stock</li>
-                  <li>{workbookData.sorties.length} sortie(s) de stock</li>
-                </ul>
-                {workbookData.errorCount > 0 && (
-                  <p className="text-amber-700 dark:text-amber-300 font-medium">
-                    {workbookData.errorCount} ligne(s) en erreur seront exclues de l’import.
-                  </p>
-                )}
-              </div>
-            ) : null
-          }
-          confirmLabel="Lancer l’import"
-          tone={workbookData && workbookData.errorCount > 0 ? 'warning' : 'primary'}
-          icon="upload"
-          loading={excelImporting}
-          onCancel={() => setConfirmExcelOpen(false)}
-          onConfirm={() => void executeExcelImport()}
-        />
-
-        <ConfirmDialog
-          open={confirmCsvOpen}
-          title="Confirmer l’import CSV"
-          description={
-            <p>
-              Voulez-vous importer <strong className="text-slate-900 dark:text-white">{csvParsed.rows.length} article(s)</strong> dans votre catalogue Neon ? Les références existantes seront mises à jour.
-            </p>
-          }
-          confirmLabel="Importer"
-          tone="primary"
-          icon="upload"
-          loading={csvImporting}
-          onCancel={() => setConfirmCsvOpen(false)}
-          onConfirm={() => void executeCsvImport()}
-        />
       </div>
     </div>
   );

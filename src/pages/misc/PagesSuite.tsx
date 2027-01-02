@@ -374,6 +374,8 @@ export function AuthPage({ mode }: { mode: string }) {
   const {
     navigate,
     showToast,
+    showDialog,
+    requestConfirm,
     tr,
     settings,
     loginCompany,
@@ -475,7 +477,7 @@ export function AuthPage({ mode }: { mode: string }) {
       if (!isAuthenticated) {
         const msg = tr('Please sign in first to update your password.', 'Veuillez d’abord vous connecter pour modifier votre mot de passe.', 'Inicia sesión primero.', 'Bitte zuerst anmelden.');
         setErrorMsg(msg);
-        showToast(msg, 'warning');
+        showDialog({ tone: 'error', title: tr('Error', 'Erreur', 'Error', 'Fehler'), message: msg });
         return;
       }
       if (!currentPassword) {
@@ -538,6 +540,12 @@ export function AuthPage({ mode }: { mode: string }) {
 
     if (Object.keys(nextFieldErrors).length > 0) {
       setFieldErrors(nextFieldErrors);
+      const firstErr = Object.values(nextFieldErrors)[0];
+      showDialog({
+        tone: 'error',
+        title: tr('Error', 'Erreur', 'Error', 'Fehler'),
+        message: firstErr,
+      });
       return;
     }
 
@@ -949,34 +957,53 @@ export function AuthPage({ mode }: { mode: string }) {
               <button
                 type="button"
                 disabled={loggingOut}
-                onClick={async () => {
+                onClick={() => {
                   if (loggingOut) return;
-                  setLoggingOut(true);
-                  try {
-                    const res = await logoutCompany();
-                    if (res.ok) {
-                      showToast(
-                        tr(
-                          'Signed out successfully.',
-                          'Déconnexion réussie',
-                          'Sesión cerrada correctamente.',
-                          'Erfolgreich abgemeldet.'
-                        ),
-                        'success'
-                      );
-                    } else {
-                      showToast(
-                        res.error ||
-                          tr(
-                            'Unable to close your session on the server. Please try again.',
-                            'Impossible de fermer la session côté serveur. Veuillez réessayer.'
-                          ),
-                        'error'
-                      );
-                    }
-                  } finally {
-                    setLoggingOut(false);
-                  }
+                  requestConfirm({
+                    title: tr('Sign out?', 'Confirmer la déconnexion', '¿Cerrar sesión?', 'Abmelden?'),
+                    message: tr(
+                      'Do you want to close your current session?',
+                      'Voulez-vous vraiment fermer votre session ?',
+                      '¿Deseas cerrar tu sesión actual?',
+                      'Möchten Sie Ihre aktuelle Sitzung beenden?'
+                    ),
+                    confirmLabel: tr('Confirm', 'Confirmer', 'Confirmar', 'Bestätigen'),
+                    cancelLabel: tr('Cancel', 'Annuler', 'Cancelar', 'Abbrechen'),
+                    tone: 'danger',
+                    icon: 'logout',
+                    onConfirm: async () => {
+                      setLoggingOut(true);
+                      try {
+                        const res = await logoutCompany();
+                        if (res.ok) {
+                          showDialog({
+                            id: 'logout-success',
+                            tone: 'success',
+                            title: tr('Success', 'Succès', 'Éxito', 'Erfolg'),
+                            message: tr(
+                              'Signed out successfully.',
+                              'Déconnexion réussie',
+                              'Sesión cerrada correctamente.',
+                              'Erfolgreich abgemeldet.'
+                            ),
+                          });
+                        } else {
+                          showDialog({
+                            tone: 'error',
+                            title: tr('Error', 'Erreur', 'Error', 'Fehler'),
+                            message:
+                              res.error ||
+                              tr(
+                                'Unable to close your session on the server. Please try again.',
+                                'Impossible de fermer la session côté serveur. Veuillez réessayer.'
+                              ),
+                          });
+                        }
+                      } finally {
+                        setLoggingOut(false);
+                      }
+                    },
+                  });
                 }}
                 className="inline-flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400 hover:underline min-h-[36px] disabled:opacity-50"
               >

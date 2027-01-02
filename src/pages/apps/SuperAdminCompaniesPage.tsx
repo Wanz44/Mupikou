@@ -17,13 +17,12 @@ import {
   setCompanyStatus,
   type CompanySummaryItem,
 } from '../../utils/companiesApi';
-import { ConfirmDialog } from '../../components/shell/ConfirmDialog';
 import { formatUserErrorMessage } from '../../utils/toast';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function SuperAdminCompaniesPage() {
-  const { authUser, getAuthToken, showToast, refreshSession, settings, tr } = useAurora();
+  const { authUser, getAuthToken, showToast, showDialog, requestConfirm, refreshSession, settings, tr } = useAurora();
   const isSuperAdmin = Boolean(authUser?.superAdmin);
 
   const [companies, setCompanies] = useState<CompanySummaryItem[]>([]);
@@ -41,7 +40,6 @@ export function SuperAdminCompaniesPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [pendingToggle, setPendingToggle] = useState<CompanySummaryItem | null>(null);
 
   const loadCompanies = useCallback(async () => {
     if (!isSuperAdmin) return;
@@ -116,6 +114,11 @@ export function SuperAdminCompaniesPage() {
 
     if (Object.keys(errs).length > 0) {
       setFormErrors(errs);
+      showDialog({
+        tone: 'error',
+        title: tr('Error', 'Erreur', 'Error', 'Fehler'),
+        message: Object.values(errs)[0],
+      });
       return;
     }
 
@@ -193,7 +196,6 @@ export function SuperAdminCompaniesPage() {
       );
     } finally {
       setBusyId(null);
-      setPendingToggle(null);
     }
   };
 
@@ -328,7 +330,20 @@ export function SuperAdminCompaniesPage() {
                                 ? tr('You cannot suspend your own company.', 'Vous ne pouvez pas suspendre votre propre entreprise.')
                                 : undefined
                             }
-                            onClick={() => setPendingToggle(company)}
+                            onClick={() =>
+                              requestConfirm({
+                                title: tr('Suspend company?', 'Suspendre cette entreprise ?'),
+                                message: tr(
+                                  `Users from "${company.name}" will immediately lose access and be unable to sign in until reactivated. Company data is preserved.`,
+                                  `Les utilisateurs de « ${company.name} » perdront immédiatement l’accès et ne pourront plus se connecter tant que l’entreprise restera suspendue. Les données sont conservées.`
+                                ),
+                                confirmLabel: tr('Confirm', 'Confirmer'),
+                                cancelLabel: tr('Cancel', 'Annuler'),
+                                tone: 'danger',
+                                icon: 'power',
+                                onConfirm: () => handleToggleCompanyStatus(company),
+                              })
+                            }
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-900/30 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             <Power className="w-3.5 h-3.5" />
@@ -521,34 +536,6 @@ export function SuperAdminCompaniesPage() {
         </div>
       )}
 
-      <ConfirmDialog
-        open={Boolean(pendingToggle)}
-        title={tr('Suspend company?', 'Suspendre cette entreprise ?')}
-        description={
-          pendingToggle ? (
-            <>
-              <p>
-                {tr(
-                  `Users from "${pendingToggle.name}" will immediately lose access and be unable to sign in until reactivated.`,
-                  `Les utilisateurs de « ${pendingToggle.name} » perdront immédiatement l’accès à l’application et ne pourront plus se connecter tant que l’entreprise restera suspendue.`
-                )}
-              </p>
-              <p className="text-[11px] text-slate-500">
-                {tr('Company data is preserved.', 'Les données de l’entreprise sont conservées.')}
-              </p>
-            </>
-          ) : null
-        }
-        confirmLabel={tr('Suspend', 'Suspendre')}
-        cancelLabel={tr('Cancel', 'Annuler')}
-        tone="danger"
-        icon="power"
-        loading={Boolean(pendingToggle && busyId === pendingToggle.id)}
-        onConfirm={() => {
-          if (pendingToggle) void handleToggleCompanyStatus(pendingToggle);
-        }}
-        onCancel={() => setPendingToggle(null)}
-      />
     </div>
   );
 }

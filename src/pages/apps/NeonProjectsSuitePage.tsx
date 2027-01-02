@@ -141,7 +141,7 @@ function formatStatusLabel(value: string): string {
 }
 
 function NeonKanbanTab() {
-  const { getAuthToken, can, showToast } = useAurora();
+  const { getAuthToken, can, showToast, requestConfirm } = useAurora();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tableName, setTableName] = useState<string | null>(null);
@@ -158,8 +158,6 @@ function NeonKanbanTab() {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const [deleteTarget, setDeleteTarget] = useState<Record<string, unknown> | null>(null);
-  const [deleting, setDeleting] = useState(false);
 
   const canCreate = can('create', 'production');
   const canUpdate = can('update', 'production');
@@ -274,7 +272,9 @@ function NeonKanbanTab() {
       const str = typeof raw === 'string' ? raw.trim() : '';
       if (!str) {
         if (modalMode === 'create' && !col.isNullable && !col.hasDefault && !col.isIdentity) {
-          setFormError(`Le champ « ${formatColumnLabel(col.name)} » est obligatoire.`);
+          const msg = `Le champ « ${formatColumnLabel(col.name)} » est obligatoire.`;
+          setFormError(msg);
+          showToast(msg, 'error');
           return;
         }
         payload[col.name] = null;
@@ -283,7 +283,9 @@ function NeonKanbanTab() {
       if (isNumericType(col.dataType)) {
         const num = Number(str.replace(',', '.'));
         if (!Number.isFinite(num)) {
-          setFormError(`Le champ « ${formatColumnLabel(col.name)} » doit être un nombre valide.`);
+          const msg = `Le champ « ${formatColumnLabel(col.name)} » doit être un nombre valide.`;
+          setFormError(msg);
+          showToast(msg, 'error');
           return;
         }
         payload[col.name] = num;
@@ -319,21 +321,26 @@ function NeonKanbanTab() {
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget || deleteTarget.id === undefined || deleting) return;
-    setDeleting(true);
-    try {
-      const res = await deleteErpItem('taches', deleteTarget.id as string | number, getAuthToken());
-      if (!res.ok) {
-        showToast(res.error, 'error');
-        return;
-      }
-      showToast('Tâche supprimée.', 'success');
-      setDeleteTarget(null);
-      await loadData(activeSearch);
-    } finally {
-      setDeleting(false);
-    }
+  const handleRequestDeleteTask = (row: Record<string, unknown>) => {
+    if (row.id === undefined) return;
+    const rowId = row.id as string | number;
+    requestConfirm({
+      title: 'Confirmer la suppression',
+      message: `Supprimer la tâche (${String(rowId)}) ? Cette action est journalisée.`,
+      confirmLabel: 'Confirmer',
+      cancelLabel: 'Annuler',
+      tone: 'danger',
+      icon: 'trash',
+      onConfirm: async () => {
+        const res = await deleteErpItem('taches', rowId, getAuthToken());
+        if (!res.ok) {
+          showToast(res.error, 'error');
+          return;
+        }
+        showToast('Tâche supprimée.', 'success');
+        await loadData(activeSearch);
+      },
+    });
   };
 
   return (
@@ -466,7 +473,7 @@ function NeonKanbanTab() {
                               </button>
                             )}
                             {canDelete && (
-                              <button type="button" onClick={() => setDeleteTarget(task)} aria-label="Supprimer" className="p-1 rounded text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/20">
+                              <button type="button" onClick={() => handleRequestDeleteTask(task)} aria-label="Supprimer" className="p-1 rounded text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/20">
                                 <Trash2 className="w-3 h-3" />
                               </button>
                             )}
@@ -531,7 +538,7 @@ function NeonKanbanTab() {
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
                         {canUpdate && <button type="button" onClick={() => openEditModal(row)} aria-label="Modifier" className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><Pencil className="w-3.5 h-3.5" /></button>}
-                        {canDelete && <button type="button" onClick={() => setDeleteTarget(row)} aria-label="Supprimer" className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20"><Trash2 className="w-3.5 h-3.5" /></button>}
+                        {canDelete && <button type="button" onClick={() => handleRequestDeleteTask(row)} aria-label="Supprimer" className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20"><Trash2 className="w-3.5 h-3.5" /></button>}
                       </div>
                     </td>
                   )}
@@ -592,26 +599,12 @@ function NeonKanbanTab() {
         </div>
       )}
 
-      {deleteTarget && (
-        <div className="fixed inset-0 z-[85] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => !deleting && setDeleteTarget(null)}>
-          <div role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-5 shadow-2xl space-y-4">
-            <div className="flex items-center gap-2.5 text-rose-600"><AlertTriangle className="w-5 h-5" /><h2 className="text-sm font-bold text-slate-900 dark:text-white">Confirmer la suppression</h2></div>
-            <p className="text-xs text-slate-600 dark:text-slate-300">Supprimer la tâche ({String(deleteTarget.id ?? '')}) ? Cette action est journalisée.</p>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setDeleteTarget(null)} disabled={deleting} className="px-4 py-2 rounded-xl border border-[var(--aurora-border)] text-xs font-semibold">Annuler</button>
-              <button type="button" onClick={() => void handleConfirmDelete()} disabled={deleting} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold disabled:opacity-50">
-                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Supprimer
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
 
 function NeonTimeTrackerTab() {
-  const { getAuthToken, can, showToast } = useAurora();
+  const { getAuthToken, can, showToast, requestConfirm } = useAurora();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [tableName, setTableName] = useState<string | null>(null);
@@ -633,8 +626,6 @@ function NeonTimeTrackerTab() {
   const [formValues, setFormValues] = useState<Record<string, string | boolean>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<Record<string, unknown> | null>(null);
-  const [deleting, setDeleting] = useState(false);
 
   const canCreate = can('create', 'production');
   const canUpdate = can('update', 'production');
@@ -733,7 +724,9 @@ function NeonTimeTrackerTab() {
       const str = typeof raw === 'string' ? raw.trim() : '';
       if (!str) {
         if (modalMode === 'create' && !col.isNullable && !col.hasDefault && !col.isIdentity) {
-          setFormError(`Le champ « ${formatColumnLabel(col.name)} » est obligatoire.`);
+          const msg = `Le champ « ${formatColumnLabel(col.name)} » est obligatoire.`;
+          setFormError(msg);
+          showToast(msg, 'error');
           return;
         }
         payload[col.name] = null;
@@ -742,7 +735,9 @@ function NeonTimeTrackerTab() {
       if (isNumericType(col.dataType)) {
         const num = Number(str.replace(',', '.'));
         if (!Number.isFinite(num)) {
-          setFormError(`Le champ « ${formatColumnLabel(col.name)} » doit être un nombre valide.`);
+          const msg = `Le champ « ${formatColumnLabel(col.name)} » doit être un nombre valide.`;
+          setFormError(msg);
+          showToast(msg, 'error');
           return;
         }
         payload[col.name] = num;
@@ -778,21 +773,26 @@ function NeonTimeTrackerTab() {
     }
   };
 
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget || deleteTarget.id === undefined || deleting) return;
-    setDeleting(true);
-    try {
-      const res = await deleteErpItem('temps', deleteTarget.id as string | number, getAuthToken());
-      if (!res.ok) {
-        showToast(res.error, 'error');
-        return;
-      }
-      showToast('Saisie de temps supprimée.', 'success');
-      setDeleteTarget(null);
-      await loadData(activeSearch);
-    } finally {
-      setDeleting(false);
-    }
+  const handleRequestDeleteTime = (row: Record<string, unknown>) => {
+    if (row.id === undefined) return;
+    const rowId = row.id as string | number;
+    requestConfirm({
+      title: 'Confirmer la suppression',
+      message: `Supprimer cette saisie de temps (${String(rowId)}) ? Cette action est journalisée.`,
+      confirmLabel: 'Confirmer',
+      cancelLabel: 'Annuler',
+      tone: 'danger',
+      icon: 'trash',
+      onConfirm: async () => {
+        const res = await deleteErpItem('temps', rowId, getAuthToken());
+        if (!res.ok) {
+          showToast(res.error, 'error');
+          return;
+        }
+        showToast('Saisie de temps supprimée.', 'success');
+        await loadData(activeSearch);
+      },
+    });
   };
 
   return (
@@ -895,7 +895,7 @@ function NeonTimeTrackerTab() {
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           {canUpdate && <button type="button" onClick={() => openEditModal(row)} aria-label="Modifier" className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><Pencil className="w-3.5 h-3.5" /></button>}
-                          {canDelete && <button type="button" onClick={() => setDeleteTarget(row)} aria-label="Supprimer" className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20"><Trash2 className="w-3.5 h-3.5" /></button>}
+                          {canDelete && <button type="button" onClick={() => handleRequestDeleteTime(row)} aria-label="Supprimer" className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20"><Trash2 className="w-3.5 h-3.5" /></button>}
                         </div>
                       </td>
                     )}
@@ -955,20 +955,6 @@ function NeonTimeTrackerTab() {
         </div>
       )}
 
-      {deleteTarget && (
-        <div className="fixed inset-0 z-[85] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => !deleting && setDeleteTarget(null)}>
-          <div role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl border border-[var(--aurora-border)] bg-[var(--aurora-surface)] p-5 shadow-2xl space-y-4">
-            <div className="flex items-center gap-2.5 text-rose-600"><AlertTriangle className="w-5 h-5" /><h2 className="text-sm font-bold text-slate-900 dark:text-white">Confirmer la suppression</h2></div>
-            <p className="text-xs text-slate-600 dark:text-slate-300">Supprimer cette saisie de temps ({String(deleteTarget.id ?? '')}) ? Cette action est journalisée.</p>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setDeleteTarget(null)} disabled={deleting} className="px-4 py-2 rounded-xl border border-[var(--aurora-border)] text-xs font-semibold">Annuler</button>
-              <button type="button" onClick={() => void handleConfirmDelete()} disabled={deleting} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold disabled:opacity-50">
-                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Supprimer
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

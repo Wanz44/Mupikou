@@ -20,7 +20,6 @@ import {
 import { useAurora } from '../../context/AuroraContext';
 import { Can } from '../../components/auth/Can';
 import { NeonErpResourcePage } from './NeonErpResourcePage';
-import { ConfirmDialog } from '../../components/shell/ConfirmDialog';
 import {
   ERP_MODULES_META,
   ERP_PERMISSIONS,
@@ -42,7 +41,7 @@ import {
 } from '../../utils/rolesApi';
 
 function AdminUsersNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) => void }) {
-  const { authUser, getAuthToken, logoutCompany, showToast } = useAurora();
+  const { authUser, getAuthToken, logoutCompany, showToast, requestConfirm } = useAurora();
   const canManage = authUser?.role === 'owner' || authUser?.rbacRoleId === 'role_admin';
 
   const [users, setUsers] = useState<CompanyUserItem[]>([]);
@@ -59,12 +58,10 @@ function AdminUsersNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
-  const [deactivateTarget, setDeactivateTarget] = useState<CompanyUserItem | null>(null);
   const [resetTarget, setResetTarget] = useState<CompanyUserItem | null>(null);
   const [resetPassword, setResetPassword] = useState('');
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetSaving, setResetSaving] = useState(false);
-  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   const loadData = useCallback(async () => {
     if (!canManage) {
@@ -114,7 +111,9 @@ function AdminUsersNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
     e.preventDefault();
     setCreateError(null);
     if (password.length < 8) {
-      setCreateError('Le mot de passe temporaire doit contenir au moins 8 caractères.');
+      const msg = 'Le mot de passe temporaire doit contenir au moins 8 caractères.';
+      setCreateError(msg);
+      showToast(msg, 'error');
       return;
     }
     setCreating(true);
@@ -185,7 +184,6 @@ function AdminUsersNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
       logoutCompany
     );
     setBusyUserId(null);
-    setDeactivateTarget(null);
     if (!res.ok) {
       setError(res.error.message);
       showToast(res.error.message, 'error', { id: toastId });
@@ -196,14 +194,22 @@ function AdminUsersNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
       res.data.item.actif
         ? `Compte de ${user.name} réactivé.`
         : `Compte de ${user.name} désactivé. L’accès est immédiatement révoqué.`,
-      res.data.item.actif ? 'success' : 'warning',
+      'success',
       { id: toastId }
     );
   };
 
   const handleToggleActive = (user: CompanyUserItem) => {
     if (user.actif) {
-      setDeactivateTarget(user);
+      requestConfirm({
+        title: 'Désactiver ce compte utilisateur ?',
+        message: `Le compte de ${user.name} (${user.email}) sera immédiatement désactivé. Cet utilisateur ne pourra plus se connecter tant qu’un administrateur ne le réactive pas.`,
+        confirmLabel: 'Confirmer',
+        cancelLabel: 'Annuler',
+        tone: 'danger',
+        icon: 'power',
+        onConfirm: () => executeToggleActive(user),
+      });
       return;
     }
     void executeToggleActive(user);
@@ -214,30 +220,40 @@ function AdminUsersNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
     if (!resetTarget) return;
     setResetError(null);
     if (resetPassword.length < 8) {
-      setResetError('Le nouveau mot de passe doit contenir au moins 8 caractères.');
+      const msg = 'Le nouveau mot de passe doit contenir au moins 8 caractères.';
+      setResetError(msg);
+      showToast(msg, 'error');
       return;
     }
-    setConfirmResetOpen(true);
+    const target = resetTarget;
+    const nextPass = resetPassword;
+    requestConfirm({
+      title: 'Confirmer la réinitialisation du mot de passe',
+      message: `Voulez-vous remplacer immédiatement le mot de passe de ${target.name} (${target.email}) ? Son ancien mot de passe ne fonctionnera plus.`,
+      confirmLabel: 'Confirmer',
+      cancelLabel: 'Annuler',
+      tone: 'warning',
+      icon: 'key',
+      onConfirm: () => executeResetPassword(target, nextPass),
+    });
   };
 
-  const executeResetPassword = async () => {
-    if (!resetTarget) return;
+  const executeResetPassword = async (target: CompanyUserItem, nextPass: string) => {
     setResetSaving(true);
-    const toastId = showToast(`Réinitialisation du mot de passe de ${resetTarget.name}...`, 'loading');
+    const toastId = showToast(`Réinitialisation du mot de passe de ${target.name}...`, 'loading');
     const res = await updateCompanyUser(
       getAuthToken(),
-      resetTarget.id,
-      { password: resetPassword },
+      target.id,
+      { password: nextPass },
       logoutCompany
     );
     setResetSaving(false);
-    setConfirmResetOpen(false);
     if (!res.ok) {
       setResetError(res.error.message);
       showToast(res.error.message, 'error', { id: toastId });
       return;
     }
-    showToast(`Mot de passe réinitialisé pour ${resetTarget.name}.`, 'success', { id: toastId });
+    showToast(`Mot de passe réinitialisé pour ${target.name}.`, 'success', { id: toastId });
     setResetTarget(null);
     setResetPassword('');
   };
@@ -580,50 +596,12 @@ function AdminUsersNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
         </div>
       )}
 
-      <ConfirmDialog
-        open={Boolean(deactivateTarget)}
-        title="Désactiver ce compte utilisateur ?"
-        description={
-          deactivateTarget ? (
-            <>
-              Le compte de <strong className="text-slate-900 dark:text-white">{deactivateTarget.name}</strong> ({deactivateTarget.email}) sera immédiatement désactivé. Cet utilisateur ne pourra plus se connecter tant qu’un administrateur ne le réactive pas.
-            </>
-          ) : null
-        }
-        confirmLabel="Désactiver le compte"
-        tone="danger"
-        icon="power"
-        loading={Boolean(deactivateTarget && busyUserId === deactivateTarget.id)}
-        onCancel={() => setDeactivateTarget(null)}
-        onConfirm={() => {
-          if (deactivateTarget) void executeToggleActive(deactivateTarget);
-        }}
-      />
-
-      <ConfirmDialog
-        open={Boolean(resetTarget && confirmResetOpen)}
-        title="Confirmer la réinitialisation du mot de passe"
-        description={
-          resetTarget ? (
-            <>
-              Voulez-vous remplacer immédiatement le mot de passe de{' '}
-              <strong className="text-slate-900 dark:text-white">{resetTarget.name}</strong> ({resetTarget.email}) ? Son ancien mot de passe ne fonctionnera plus.
-            </>
-          ) : null
-        }
-        confirmLabel="Réinitialiser le mot de passe"
-        tone="warning"
-        icon="key"
-        loading={resetSaving}
-        onCancel={() => setConfirmResetOpen(false)}
-        onConfirm={() => void executeResetPassword()}
-      />
     </div>
   );
 }
 
 function AdminRolesNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) => void }) {
-  const { authUser, activeRole, getAuthToken, logoutCompany, refreshSession, showToast, tr } = useAurora();
+  const { authUser, activeRole, getAuthToken, logoutCompany, refreshSession, showToast, requestConfirm, tr } = useAurora();
   const canManage = authUser?.role === 'owner' || authUser?.rbacRoleId === 'role_admin';
 
   const [roles, setRoles] = useState<CompanyRoleItem[]>([]);
@@ -635,7 +613,6 @@ function AdminRolesNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
   const [draftPermissionIds, setDraftPermissionIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const [roleName, setRoleName] = useState('');
   const [roleDesc, setRoleDesc] = useState('');
@@ -758,7 +735,9 @@ function AdminRolesNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
     setCreateError(null);
     const trimmed = roleName.trim();
     if (trimmed.length < 2) {
-      setCreateError('Le nom du rôle doit contenir au moins 2 caractères.');
+      const msg = 'Le nom du rôle doit contenir au moins 2 caractères.';
+      setCreateError(msg);
+      showToast(msg, 'error');
       return;
     }
     setCreating(true);
@@ -795,7 +774,6 @@ function AdminRolesNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
     const toastId = showToast(`Suppression du rôle « ${selectedRole.name} »...`, 'loading');
     const res = await deleteCompanyRoleApi(getAuthToken(), selectedRole.id, logoutCompany);
     setDeleting(false);
-    setConfirmDeleteOpen(false);
     if (!res.ok) {
       setError(res.error.message);
       showToast(res.error.message, 'error', { id: toastId });
@@ -951,7 +929,18 @@ function AdminRolesNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
               <button
                 type="button"
                 disabled={deleting}
-                onClick={() => setConfirmDeleteOpen(true)}
+                onClick={() => {
+                  if (!selectedRole || selectedRole.isSystem || selectedRole.isLocked) return;
+                  requestConfirm({
+                    title: 'Supprimer ce rôle personnalisé ?',
+                    message: `Êtes-vous sûr de vouloir supprimer définitivement le rôle ${selectedRole.name} ? Cette action est impossible si des utilisateurs y sont encore rattachés.`,
+                    confirmLabel: 'Confirmer',
+                    cancelLabel: 'Annuler',
+                    tone: 'danger',
+                    icon: 'trash',
+                    onConfirm: handleDeleteRole,
+                  });
+                }}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-xs font-semibold hover:bg-rose-50 dark:hover:bg-rose-900/20 disabled:opacity-60"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -1096,24 +1085,6 @@ function AdminRolesNeonPanel({ onRolesCount }: { onRolesCount?: (count: number) 
         </div>
       )}
 
-      <ConfirmDialog
-        open={Boolean(selectedRole && confirmDeleteOpen)}
-        title="Supprimer ce rôle personnalisé ?"
-        description={
-          selectedRole ? (
-            <>
-              Êtes-vous sûr de vouloir supprimer définitivement le rôle{' '}
-              <strong className="text-slate-900 dark:text-white">{selectedRole.name}</strong> ? Cette action est impossible si des utilisateurs y sont encore rattachés.
-            </>
-          ) : null
-        }
-        confirmLabel="Supprimer le rôle"
-        tone="danger"
-        icon="trash"
-        loading={deleting}
-        onCancel={() => setConfirmDeleteOpen(false)}
-        onConfirm={() => void handleDeleteRole()}
-      />
     </div>
   );
 }
